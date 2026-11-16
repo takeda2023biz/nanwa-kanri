@@ -275,6 +275,13 @@ tbody td{padding:9px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellip
         <div class="form-row"><label>生年月日</label><input id="ef-bd" type="date"/></div>
         <div class="form-row"><label>退職日（最終出勤日）</label><input id="ef-leave" type="date"/></div>
         <div class="form-row" style="align-self:end;font-size:11px;color:#888">退職日の翌日から、ログイン・座席表・一覧の対象外になります</div>
+        <div class="form-section">社員コード・区分</div>
+        <div class="form-row"><label>勤怠コード</label><input id="ef-empno" inputmode="numeric" placeholder="01065（勤怠を使わない人は空欄）"/></div>
+        <div class="form-row"><label>給与大臣コード</label><input id="ef-kyuyo" inputmode="numeric" maxlength="4" placeholder="5037（4桁）"/></div>
+        <div class="form-row"><label>社員区分</label><select id="ef-class"><option value="">（未設定）</option></select></div>
+        <div class="form-row"><label>表示区分</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:13px;height:36px"><input id="ef-listed" type="checkbox" style="width:16px;height:16px;min-width:0;flex:none;padding:0;margin:0"/>表示対象（社員管理・座席表・労務・アルコール等に表示）</label>
+        </div>
         <div class="form-section">連絡先</div>
         <div class="form-row full"><label>メールアドレス</label><input id="ef-email" placeholder="yamada@k-nanwa.co.jp"/></div>
         <div class="form-row"><label>内線番号</label><input id="ef-ext" placeholder="1234"/></div>
@@ -1242,7 +1249,10 @@ const TODAY=new Date();
 // 退職：退職日（最終出勤日）を過ぎたら対象外
 const TODAY_STR=`${TODAY.getFullYear()}-${String(TODAY.getMonth()+1).padStart(2,'0')}-${String(TODAY.getDate()).padStart(2,'0')}`;
 const isRetired=e=>!!(e&&e.leave_date&&e.leave_date<TODAY_STR);
-const activeEmployees=()=>EMPLOYEES.filter(e=>!isRetired(e));
+const isListed=e=>!!e&&e.is_listed!==false;   // 表示区分（列が無い場合も表示対象扱い）
+const activeEmployees=()=>EMPLOYEES.filter(e=>!isRetired(e)&&isListed(e));
+let EMP_CLASSES=[];   // 社員区分マスタ
+const empClassLabel=c=>{const x=EMP_CLASSES.find(k=>k.code===c);return x?`${x.major}・${x.minor}`:'';};
 document.getElementById('today-label').textContent=
   TODAY.getFullYear()+'年'+(TODAY.getMonth()+1)+'月'+TODAY.getDate()+'日 現在';
 
@@ -1354,6 +1364,7 @@ async function loadAll(){
   ]);
   if(er.error||dr.error||vr.error){setSync('読み込みエラー','#E24B4A');return false;}
   EMPLOYEES=er.data||[];
+  if(needEmployees){const cr=await sb.from('emp_classes').select('*').order('sort_order');EMP_CLASSES=cr.error?[]:(cr.data||[]);}
   DEVICES=dr.data||[];
   VEHICLES=vr.data||[];
   renderEmployeeDatalist();
@@ -1449,12 +1460,12 @@ function renderDashboard(){
 }
 
 // ── 社員管理 ──
-let empQ='',empHonbu='',empEditId=null,empPage=1,empShowRetired=false;
+let empQ='',empHonbu='',empEditId=null,empPage=1,empShowRetired=false,empShowUnlisted=false;
 const EMP_PER=20;
 function renderEmployees(){
   const filtered=EMPLOYEES.filter(e=>{
-    const mq=!empQ||e.name.includes(empQ)||(e.yomi||'').includes(empQ)||(e.role||'').includes(empQ)||(e.dept||'').includes(empQ);
-    return mq&&(!empHonbu||e.honbu===empHonbu)&&(empShowRetired||!isRetired(e));
+    const mq=!empQ||e.name.includes(empQ)||(e.yomi||'').includes(empQ)||(e.role||'').includes(empQ)||(e.dept||'').includes(empQ)||(e.emp_no||'').includes(empQ)||(e.kyuyo_code||'').includes(empQ);
+    return mq&&(!empHonbu||e.honbu===empHonbu)&&(empShowRetired||!isRetired(e))&&(empShowUnlisted||isListed(e));
   });
   const pages=Math.max(1,Math.ceil(filtered.length/EMP_PER));
   if(empPage>pages)empPage=pages;
@@ -1467,12 +1478,13 @@ function renderEmployees(){
       <button class="btn btn-primary" onclick="openEmpModal(null)">＋ 社員登録</button>
     </div>
     <div class="controls">
-      <input id="emp-search" type="text" placeholder="氏名・ヨミガナ・役職・部署で検索..." value="${empQ}" oninput="empSearchInput(this.value)"/>
+      <input id="emp-search" type="text" placeholder="氏名・ヨミガナ・役職・部署・コードで検索..." value="${empQ}" oninput="empSearchInput(this.value)"/>
       <select onchange="empHonbu=this.value;empPage=1;renderEmployees()">
         <option value="">全事業本部</option>
         ${honbus.map(h=>`<option value="${h}"${empHonbu===h?' selected':''}>${h}</option>`).join('')}
       </select>
       <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;white-space:nowrap"><input type="checkbox" style="width:14px;height:14px;min-width:0;flex:none;padding:0;margin:0" ${empShowRetired?'checked':''} onchange="empShowRetired=this.checked;empPage=1;renderEmployees()">退職者も表示（${EMPLOYEES.filter(isRetired).length}名）</label>
+      ${EMPLOYEES.some(e=>!isListed(e))?`<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#555;white-space:nowrap"><input type="checkbox" style="width:14px;height:14px;min-width:0;flex:none;padding:0;margin:0" ${empShowUnlisted?'checked':''} onchange="empShowUnlisted=this.checked;empPage=1;renderEmployees()">表示対象外も表示（${EMPLOYEES.filter(e=>!isListed(e)).length}名）</label>`:''}
     </div>
     <div class="tbl-wrap">
       <table>
@@ -1487,7 +1499,7 @@ function renderEmployees(){
           const ret=isRetired(e),soon=!ret&&e.leave_date;
           return `<tr${ret?' style="opacity:.55"':''}>
             <td><div class="avatar" style="background:${ac.bg};color:${ac.fg}">${initials(e.name)}</div></td>
-            <td style="font-weight:600">${e.name}${ret?` <span class="badge b-gray" title="退職日 ${e.leave_date}">退職</span>`:soon?` <span class="badge b-amber" title="退職日 ${e.leave_date}">${e.leave_date.slice(5).replace('-','/')} 退職予定</span>`:''}</td>
+            <td style="font-weight:600">${e.name}${isListed(e)?'':' <span class="badge b-gray" title="表示区分：対象外">対象外</span>'}${ret?` <span class="badge b-gray" title="退職日 ${e.leave_date}">退職</span>`:soon?` <span class="badge b-amber" title="退職日 ${e.leave_date}">${e.leave_date.slice(5).replace('-','/')} 退職予定</span>`:''}</td>
             <td class="mono">${e.yomi||''}</td>
             <td>${hbBadge(e.honbu)}</td>
             <td style="font-size:11px;color:#666">${e.dept||'—'}</td>
@@ -1530,6 +1542,10 @@ function showEmpDetail(id){
       </div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px;">
         <div><div style="font-size:11px;color:#888">部署・課</div><div style="font-size:13px;font-weight:600">${e.dept||'—'}</div></div>
+        <div><div style="font-size:11px;color:#888">勤怠コード</div><div style="font-size:13px;font-weight:600" class="mono">${e.emp_no||'—'}</div></div>
+        <div><div style="font-size:11px;color:#888">給与大臣コード</div><div style="font-size:13px;font-weight:600" class="mono">${e.kyuyo_code||'—'}</div></div>
+        <div><div style="font-size:11px;color:#888">社員区分</div><div style="font-size:13px;font-weight:600">${empClassLabel(e.emp_class)||'—'}</div></div>
+        <div><div style="font-size:11px;color:#888">表示区分</div><div style="font-size:13px;font-weight:600">${isListed(e)?'表示対象':'対象外'}</div></div>
         <div><div style="font-size:11px;color:#888">性別</div><div style="font-size:13px;font-weight:600">${e.gender||'—'}</div></div>
         <div><div style="font-size:11px;color:#888">入社日</div><div style="font-size:13px;font-weight:600">${e.join_date||'—'}</div></div>
         <div><div style="font-size:11px;color:#888">生年月日</div><div style="font-size:13px;font-weight:600">${e.birthday||'—'}</div></div>
@@ -1558,6 +1574,7 @@ function openEmpModal(id){
   empEditId=id;
   document.getElementById('emp-modal-title').textContent=id?'社員情報編集':'社員登録';
   document.getElementById('ef-del-btn').style.display=id?'block':'none';
+  document.getElementById('ef-class').innerHTML='<option value="">（未設定）</option>'+EMP_CLASSES.filter(k=>k.active||(id&&(EMPLOYEES.find(x=>x.id===id)||{}).emp_class===k.code)).map(k=>`<option value="${k.code}">${k.major}・${k.minor}</option>`).join('');
   if(id){
     const e=EMPLOYEES.find(x=>x.id===id);
     document.getElementById('ef-name').value=e.name||'';
@@ -1573,8 +1590,13 @@ function openEmpModal(id){
     document.getElementById('ef-direct').value=e.phone_direct||'';
     document.getElementById('ef-note').value=e.note||'';
     document.getElementById('ef-leave').value=e.leave_date||'';
+    document.getElementById('ef-empno').value=e.emp_no||'';
+    document.getElementById('ef-kyuyo').value=e.kyuyo_code||'';
+    document.getElementById('ef-class').value=e.emp_class||'';
+    document.getElementById('ef-listed').checked=isListed(e);
   } else {
-    ['ef-name','ef-yomi','ef-dept','ef-role','ef-join','ef-bd','ef-email','ef-ext','ef-direct','ef-note','ef-leave'].forEach(i=>document.getElementById(i).value='');
+    ['ef-name','ef-yomi','ef-dept','ef-role','ef-join','ef-bd','ef-email','ef-ext','ef-direct','ef-note','ef-leave','ef-empno','ef-kyuyo','ef-class'].forEach(i=>document.getElementById(i).value='');
+    document.getElementById('ef-listed').checked=true;
     document.getElementById('ef-honbu').selectedIndex=0;
     document.getElementById('ef-gender').selectedIndex=0;
   }
@@ -1585,6 +1607,10 @@ function closeEmpModal(){document.getElementById('emp-modal').classList.remove('
 async function saveEmployee(){
   const name=document.getElementById('ef-name').value.trim();
   if(!name){alert('氏名を入力してください');return;}
+  const empNo=document.getElementById('ef-empno').value.replace(/\s/g,'');
+  const kyuyo=document.getElementById('ef-kyuyo').value.replace(/\s/g,'');
+  if(empNo&&!/^[0-9]+$/.test(empNo)){alert('勤怠コードは数字で入力してください');return;}
+  if(kyuyo&&!/^[0-9]{4}$/.test(kyuyo)){alert('給与大臣コードは4桁の数字で入力してください（例：0015）');return;}
   const d={name,yomi:document.getElementById('ef-yomi').value.trim()||null,
     honbu:document.getElementById('ef-honbu').value,dept:document.getElementById('ef-dept').value.trim()||null,
     role:document.getElementById('ef-role').value.trim()||null,gender:document.getElementById('ef-gender').value||null,
@@ -1593,11 +1619,13 @@ async function saveEmployee(){
     phone_ext:document.getElementById('ef-ext').value.trim()||null,
     phone_direct:document.getElementById('ef-direct').value.trim()||null,
     note:document.getElementById('ef-note').value.trim()||null,
-    leave_date:document.getElementById('ef-leave').value||null,updated_at:new Date().toISOString()};
+    leave_date:document.getElementById('ef-leave').value||null,
+    emp_no:empNo||null,kyuyo_code:kyuyo||null,emp_class:document.getElementById('ef-class').value||null,
+    is_listed:document.getElementById('ef-listed').checked,updated_at:new Date().toISOString()};
   let err;
   if(empEditId){({error:err}=await sb.from('employees').update(d).eq('id',empEditId));}
   else{({error:err}=await sb.from('employees').insert(d));}
-  if(err){alert('保存エラー: '+err.message);return;}
+  if(err){alert(/employees_emp_no_key/.test(err.message)?'この勤怠コードは他の社員で使われています':/employees_kyuyo_code_key/.test(err.message)?'この給与大臣コードは他の社員で使われています':'保存エラー: '+err.message);return;}
   closeEmpModal();await loadAll();renderEmployees();toast(empEditId?'更新しました':'登録しました');
 }
 
@@ -2108,7 +2136,7 @@ function renderAlerts(){
   const okCount=DEVICES.filter(d=>leaseStatus(d.end_date,d.lease_type)==='ok').length+activeVeh.filter(v=>vehStatus(v)==='ok').length;
   // 退職者に割り当てたままの機器・車両（返却・保管の確認用）
   const norm=s=>(s||'').replace(/[\s　]/g,'');
-  const retired=EMPLOYEES.filter(isRetired);
+  const retired=EMPLOYEES.filter(e=>isRetired(e)&&isListed(e));
   const retItems=[];
   for(const e of retired){
     for(const d of getDevForEmp(e.name).filter(d=>!/保管/.test(d.note||'')))retItems.push({e,label:d.name,sub:`${d.type}${d.category?'・'+d.category:''}${d.phone?'・'+d.phone:''}`,no:d.contract_no||''});
