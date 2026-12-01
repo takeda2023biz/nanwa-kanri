@@ -344,6 +344,7 @@ tbody td{padding:9px 12px;white-space:nowrap;overflow:hidden;text-overflow:ellip
         <div class="form-row"><label>リース区分</label>
           <select id="df-ltype"><option value="">通常</option><option>再リース</option><option>延長</option><option>満了</option></select>
         </div>
+        <div class="form-row"><label>返却日</label><input id="df-returned" type="date" title="入力すると返却済みとして一覧・集計から外れます"/></div>
         <!-- 携帯・Wi-Fi専用フィールド -->
         <div class="form-section" id="df-mobile-section" style="display:none">携帯・Wi-Fi情報</div>
         <div class="form-row" id="df-phone-row" style="display:none"><label>電話番号</label><input id="df-phone" placeholder="090-0000-0000"/></div>
@@ -1350,7 +1351,7 @@ function pbCompEnd(el){pbComposing=false;setTimeout(()=>{pbQ=el.value;renderPhon
 function toast(msg,ms=2200){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),ms);}
 function setSync(msg,color='#aaa'){const s=document.getElementById('sync-status');s.style.color=color;s.textContent=msg;}
 
-let EMPLOYEES=[],DEVICES=[],VEHICLES=[];
+let EMPLOYEES=[],DEVICES=[],DEVICES_ALL=[],VEHICLES=[];
 
 async function loadAll(){
   setSync('読み込み中...','#888');
@@ -1365,7 +1366,8 @@ async function loadAll(){
   if(er.error||dr.error||vr.error){setSync('読み込みエラー','#E24B4A');return false;}
   EMPLOYEES=er.data||[];
   if(needEmployees){const cr=await sb.from('emp_classes').select('*').order('sort_order');EMP_CLASSES=cr.error?[]:(cr.data||[]);}
-  DEVICES=dr.data||[];
+  DEVICES_ALL=dr.data||[];
+  DEVICES=DEVICES_ALL.filter(d=>!d.returned_date); // 返却済み（返却日あり）は一覧・集計から外す
   VEHICLES=vr.data||[];
   renderEmployeeDatalist();
   setSync('同期済み ✓','#27500A');
@@ -1638,10 +1640,10 @@ async function deleteEmployee(){
 }
 
 // ── 機器管理 ──
-let devQ='',devType='',devHonbu='',devStatus='',devEditId=null,devPage=1;
+let devQ='',devType='',devHonbu='',devStatus='',devEditId=null,devPage=1,devShowReturned=false;
 const DEV_PER=20;
 function renderDevices(){
-  const filtered=DEVICES.filter(d=>{
+  const filtered=(devShowReturned?DEVICES_ALL:DEVICES).filter(d=>{
     const mq=!devQ||d.name.toLowerCase().includes(devQ.toLowerCase())||(d.contract_no||'').includes(devQ)||(d.assignee||'').includes(devQ)||(d.oir_no||'').includes(devQ);
     return mq&&(!devType||d.type===devType)&&(!devHonbu||d.honbu===devHonbu)&&(!devStatus||(devStatus==='満了'?d.lease_type==='満了':leaseStatus(d.end_date,d.lease_type)===devStatus));
   });
@@ -1685,6 +1687,9 @@ function renderDevices(){
         <option value="ok"${devStatus==='ok'?' selected':''}>正常</option>
         <option value="満了"${devStatus==='満了'?' selected':''}>満了</option>
       </select>
+      <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap">
+        <input type="checkbox" style="height:auto" ${devShowReturned?'checked':''} onchange="devShowReturned=this.checked;devPage=1;renderDevices()"/>返却済みも表示（${DEVICES_ALL.length-DEVICES.length}件）
+      </label>
     </div>
     <div class="tbl-wrap">
       <table>
@@ -1704,7 +1709,7 @@ function renderDevices(){
           <td class="mono">${d.start_date||'—'}</td>
           <td class="mono">${d.end_date||'—'}</td>
           <td style="font-size:12px">${remain(d.end_date,d.lease_type)}</td>
-          <td>${lsBadge(d.end_date,d.lease_type)}</td>
+          <td>${d.returned_date?`<span class="badge b-gray">返却済</span><div style="font-size:10px;color:#888">${d.returned_date}</div>`:lsBadge(d.end_date,d.lease_type)}</td>
           <td style="text-align:right;font-family:monospace;font-size:11px">${d.monthly?Number(d.monthly).toLocaleString():'—'}</td>
           <td><button class="btn" style="height:28px;padding:0 10px;font-size:11px" onclick="openDevModal('${d.id}')">編集</button></td>
         </tr>`).join('')}</tbody>
@@ -1733,7 +1738,7 @@ function openDevModal(id){
   document.getElementById('dev-modal-title').textContent=id?'機器情報編集':'機器登録';
   document.getElementById('df-del-btn').style.display=id?'block':'none';
   if(id){
-    const d=DEVICES.find(x=>x.id===id);
+    const d=DEVICES_ALL.find(x=>x.id===id);
     document.getElementById('df-type').value=d.type||'リース';
     document.getElementById('df-ownership').value=d.ownership||'社給';
     document.getElementById('df-cat').value=d.category||'PC';
@@ -1746,12 +1751,13 @@ function openDevModal(id){
     document.getElementById('df-end').value=d.end_date||'';
     document.getElementById('df-monthly').value=d.monthly||'';
     document.getElementById('df-ltype').value=d.lease_type||'';
+    document.getElementById('df-returned').value=d.returned_date||'';
     document.getElementById('df-phone').value=d.phone||'';
     document.getElementById('df-plan').value=d.plan||'';
     document.getElementById('df-data').value=d.data_capacity||'';
     document.getElementById('df-note').value=d.note||'';
   } else {
-    ['df-name','df-contract','df-oir','df-assignee','df-start','df-end','df-monthly','df-phone','df-plan','df-data','df-note'].forEach(i=>document.getElementById(i).value='');
+    ['df-name','df-contract','df-oir','df-assignee','df-start','df-end','df-monthly','df-returned','df-phone','df-plan','df-data','df-note'].forEach(i=>document.getElementById(i).value='');
     document.getElementById('df-type').selectedIndex=0;
     document.getElementById('df-ownership').selectedIndex=0;
     document.getElementById('df-cat').selectedIndex=0;
@@ -1777,6 +1783,7 @@ async function saveDevice(){
     end_date:document.getElementById('df-end').value||null,
     monthly:parseInt(document.getElementById('df-monthly').value)||0,
     lease_type:document.getElementById('df-ltype').value||null,
+    returned_date:document.getElementById('df-returned').value||null,
     phone:document.getElementById('df-phone').value.trim()||null,
     plan:document.getElementById('df-plan').value.trim()||null,
     data_capacity:document.getElementById('df-data').value.trim()||null,
@@ -1790,7 +1797,7 @@ async function saveDevice(){
 }
 
 async function deleteDevice(){
-  const d=DEVICES.find(x=>x.id===devEditId);
+  const d=DEVICES_ALL.find(x=>x.id===devEditId);
   if(!confirm((d?.name||'この機器')+'を削除しますか？'))return;
   const {error}=await sb.from('devices').delete().eq('id',devEditId);
   if(error){alert('削除エラー: '+error.message);return;}
