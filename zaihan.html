@@ -1,0 +1,733 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>材料販売チェック表</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{
+  --surface-0:#f5f5f3; --surface-1:#ffffff; --border:#e6e5df; --grid:#eeede8;
+  --text-primary:#1a1a1a; --text-secondary:#52514e; --text-muted:#8a8984;
+  --accent:#2a78d6; --accent-soft:#e8f1fc; --accent-bg:#f9f9f7;
+  --good:#1a7f37; --good-bg:#e9f6ec; --warn:#9a6700; --warn-bg:#fff8e1; --bad:#b42318; --bad-bg:#fdecea;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --surface-0:#121211; --surface-1:#1a1a19; --border:#2e2e2b; --grid:#262624;
+    --text-primary:#f0efec; --text-secondary:#c3c2b7; --text-muted:#8f8e86;
+    --accent:#3987e5; --accent-soft:#1c3a5e; --accent-bg:#20201e;
+    --good:#4ac26b; --good-bg:#16301d; --warn:#d4a72c; --warn-bg:#2d2610; --bad:#f47067; --bad-bg:#3a1d1b;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-serif;font-size:14px;background:var(--surface-0);color:var(--text-primary);min-height:100vh;}
+.topbar{background:var(--surface-1);border-bottom:1px solid var(--border);padding:8px 24px;display:flex;align-items:center;justify-content:space-between;min-height:56px;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:10;}
+.title{font-size:16px;font-weight:700;}
+.sub{font-size:11px;color:var(--text-muted);margin-top:2px;}
+.controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+select,input,button,textarea{font-family:inherit;font-size:13px;border-radius:8px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary);}
+select,input,button{height:34px;padding:0 10px;}
+textarea{padding:8px 10px;width:100%;min-height:56px;resize:vertical;}
+input[type=checkbox]{height:auto;}
+button{cursor:pointer;font-weight:500;white-space:nowrap;}
+button:disabled{opacity:.45;cursor:default;}
+button.primary{background:var(--text-primary);color:var(--surface-1);border-color:var(--text-primary);}
+button.small{height:28px;font-size:12px;padding:0 8px;}
+button.link{border:none;background:none;color:var(--accent);height:auto;padding:0;font-size:12px;}
+.main{padding:16px 24px 80px;max-width:1500px;margin:0 auto;}
+.card{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:14px;}
+.card h2{font-size:14px;font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.card h2 .cnt{font-size:12px;font-weight:500;color:var(--text-muted);}
+.note{font-size:11px;color:var(--text-muted);line-height:1.7;}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+.bar label{font-size:12px;color:var(--text-secondary);display:flex;align-items:center;gap:4px;}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:14px;}
+.tile{background:var(--surface-1);border:1px solid var(--border);border-radius:12px;padding:10px 14px;cursor:pointer;text-align:left;height:auto;}
+.tile .k{font-size:11px;color:var(--text-secondary);font-weight:400;}
+.tile .v{font-size:20px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;}
+.tile.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset;}
+.tile.bad .v{color:var(--bad);} .tile.warn .v{color:var(--warn);}
+.banner{padding:8px 12px;border-radius:8px;font-size:12px;margin-bottom:12px;background:var(--warn-bg);color:var(--warn);}
+.banner.err{background:var(--bad-bg);color:var(--bad);}
+.banner.ok{background:var(--good-bg);color:var(--good);}
+.tbl-wrap{overflow-x:auto;}
+table.chk{border-collapse:collapse;width:100%;font-size:12.5px;table-layout:fixed;}
+table.chk th{background:var(--accent-bg);color:var(--text-secondary);font-weight:500;font-size:11.5px;text-align:left;padding:6px 6px;border:1px solid var(--grid);}
+table.chk td{padding:5px 6px;border:1px solid var(--grid);vertical-align:top;line-height:1.45;word-break:break-all;}
+table.chk tr.row{cursor:pointer;}
+table.chk tr.row:hover td{background:var(--accent-soft);}
+table.chk tr.gtop td{border-top:2px solid var(--border);}
+table.chk tr.late td{background:var(--bad-bg);}
+table.chk tr.soon td{background:var(--warn-bg);}
+table.chk tr.done td{color:var(--text-muted);}
+.c-date{width:92px;} .c-koji{width:15%;} .c-shohin{width:17%;} .c-chumon{width:12%;} .c-hatchu{width:12%;}
+.c-status{width:86px;} .c-nouki{width:22%;} .c-nounyu{width:14%;} .c-kubun{width:52px;}
+.red{color:var(--bad);font-weight:700;}
+.badge{display:inline-block;font-size:11px;padding:1px 6px;border-radius:4px;margin-right:4px;font-weight:500;white-space:nowrap;}
+.b-wait{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad);}
+.b-fix{background:var(--accent-soft);color:var(--accent);}
+.b-ship{background:var(--warn-bg);color:var(--warn);}
+.b-done{background:var(--good-bg);color:var(--good);}
+.b-tr{background:var(--accent-bg);color:var(--text-secondary);border:1px solid var(--border);}
+.ksub{display:block;font-size:11px;color:var(--text-muted);}
+.nmemo{display:block;font-size:11.5px;color:var(--text-secondary);}
+.kubun-btn{height:24px;font-size:11px;padding:0 6px;}
+.kubun-btn.def{color:var(--text-muted);border-style:dashed;}
+.empty{padding:16px;text-align:center;color:var(--text-muted);font-size:12px;}
+/* メモ */
+.memo-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:6px 16px;margin:8px 0;}
+.memo-item{display:flex;gap:6px;align-items:center;}
+.memo-item input[type=text]{flex:1;height:30px;}
+.memo-item.done input[type=text]{text-decoration:line-through;color:var(--text-muted);}
+/* 編集パネル */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.4);display:none;align-items:flex-start;justify-content:center;z-index:50;overflow:auto;padding:32px 12px;}
+.overlay.open{display:flex;}
+.panel{background:var(--surface-1);border-radius:12px;border:1px solid var(--border);width:min(980px,100%);padding:18px 20px;}
+.panel h3{font-size:15px;font-weight:700;}
+.panel .meta{font-size:12px;color:var(--text-secondary);margin:4px 0 12px;}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 20px;margin-bottom:12px;}
+.lbl{font-size:12px;color:var(--text-secondary);margin-bottom:4px;}
+.pills{display:flex;flex-wrap:wrap;gap:6px;}
+.pill{height:30px;font-size:12px;border-radius:999px;padding:0 12px;font-weight:400;}
+.pill.on{background:var(--accent-soft);color:var(--accent);border-color:var(--accent);font-weight:500;}
+.pill.on.wait{background:var(--bad-bg);color:var(--bad);border-color:var(--bad);}
+table.ev{border-collapse:collapse;width:100%;font-size:12px;}
+table.ev th{font-weight:500;color:var(--text-secondary);text-align:left;padding:4px;border-bottom:1px solid var(--border);}
+table.ev td{padding:4px;border-bottom:1px solid var(--grid);}
+table.ev input,table.ev select{height:30px;font-size:12px;width:100%;padding:0 6px;}
+.preview{background:var(--accent-bg);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin:12px 0;font-size:13px;}
+.kinfo{display:grid;grid-template-columns:110px 1fr;gap:3px 10px;font-size:12px;background:var(--accent-bg);border-radius:8px;padding:10px 12px;}
+.kinfo dt{color:var(--text-muted);} .kinfo dd{word-break:break-all;}
+.panel-foot{display:flex;justify-content:space-between;align-items:center;margin-top:14px;gap:8px;flex-wrap:wrap;}
+.print-only{display:none;}
+@media (max-width:760px){ .grid2{grid-template-columns:1fr;} .main{padding:12px 10px 80px;} .topbar{padding:8px 12px;} }
+@page{size:A4 landscape;margin:8mm;}
+@media print{
+  :root{--surface-0:#fff;--surface-1:#fff;--border:#999;--grid:#999;--text-primary:#000;--text-secondary:#000;--text-muted:#555;--accent-bg:#fff;--bad-bg:#fde3e0;--warn-bg:#fff4cc;}
+  body{font-size:9pt;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .topbar,.no-print,.tiles,.overlay,.c-kubun,td.kubun,#msg{display:none !important;}
+  .print-only{display:block;}
+  .main{padding:0;max-width:none;}
+  .card{border:none;padding:0;margin:0 0 4mm;border-radius:0;}
+  .card h2{font-size:10pt;margin-bottom:2mm;}
+  table.chk{font-size:7.5pt;}
+  table.chk th{font-size:7.5pt;padding:0.6mm 1mm;background:#eee !important;}
+  table.chk td{padding:0.4mm 1mm;line-height:1.25;}
+  .c-date{width:6.5%;} .c-koji{width:13%;} .c-shohin{width:16%;} .c-chumon{width:12%;} .c-hatchu{width:12%;}
+  .c-status{width:6.5%;} .c-nouki{width:21%;} .c-nounyu{width:13%;}
+  .badge{font-size:7pt;padding:0 3px;} .ksub,.nmemo{font-size:6.5pt;}
+  table.chk tr{page-break-inside:avoid;}
+  table.chk tr.done td{color:#555;}
+  .badge{border:1px solid #888;}
+  .memo-list{display:block;columns:2;font-size:8.5pt;}
+  .memo-item input[type=text]{border:none;height:auto;padding:0;font-size:8.5pt;}
+  .memo-item.done{display:none;}
+}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div>
+    <div class="title">材料販売チェック表</div>
+    <div class="sub" id="sync-info">読み込み中…</div>
+  </div>
+  <div class="controls">
+    <button id="btn-sync" title="kintone（※材料販売）から最新の内容を読み込みます。kintone は変更しません">kintone から取込</button>
+    <button id="btn-print">印刷</button>
+  </div>
+</div>
+
+<div class="main">
+  <div class="print-only" id="print-head" style="margin-bottom:3mm;font-size:9pt;"></div>
+  <div id="msg"></div>
+
+  <div class="tiles no-print" id="tiles"></div>
+
+  <div class="card no-print">
+    <div class="bar">
+      <input id="f-q" type="search" placeholder="工事名・商品・業者名で検索" style="width:240px;">
+      <label>発注業者 <select id="f-hatchu"><option value="">すべて</option></select></label>
+      <label>注文業者側の担当 <select id="f-tanto"><option value="">すべて</option></select></label>
+      <label><input type="checkbox" id="f-done" checked> 納品完了（14日以内）も表示</label>
+      <button class="link" id="f-clear">絞り込みを解除</button>
+    </div>
+    <div class="note" style="margin-top:6px;">行をクリックすると、納期の状況・運び方・日程・メモを入力できます（kintone は変更しません）。赤い行は予定日を過ぎても納品済になっていないもの、黄色い行は7日以内に届く予定のものです。</div>
+  </div>
+
+  <div id="sections"></div>
+
+  <div class="card" id="memo-card">
+    <h2>メモ（材料注文予定・出荷証明書あつめ・やること など）</h2>
+    <div class="memo-list" id="memo-list"></div>
+    <div class="bar no-print">
+      <input id="memo-new" type="text" placeholder="例：開戸橋3工区　ロードエンター いき様より（取り置き済）" style="flex:1;min-width:240px;">
+      <button id="memo-add" class="small">追加</button>
+      <label><input type="checkbox" id="memo-showdone"> 済も表示</label>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="ov">
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="ed-title">
+    <h3 id="ed-title"></h3>
+    <div class="meta" id="ed-meta"></div>
+    <div class="grid2">
+      <div><div class="lbl">チェック表の区分</div><div class="pills" id="ed-kubun"></div></div>
+      <div><div class="lbl">運び方</div><div class="pills" id="ed-transport"></div></div>
+      <div style="grid-column:1/-1"><div class="lbl">納期の状況</div><div class="pills" id="ed-status"></div></div>
+    </div>
+    <div class="lbl">日程（予定・確定を1件ずつ。港を2つ経由する・分けて納める場合は行を増やす）</div>
+    <table class="ev">
+      <colgroup><col style="width:112px"><col style="width:140px"><col style="width:110px"><col><col style="width:84px"><col style="width:22%"><col style="width:34px"></colgroup>
+      <thead><tr><th>種類</th><th>日付</th><th>時間</th><th>場所・相手（港・工場など）</th><th>予定/確定</th><th>メモ（荷受人など）</th><th></th></tr></thead>
+      <tbody id="ed-events"></tbody>
+    </table>
+    <div class="bar" style="margin-top:6px;">
+      <button class="small" id="ed-add">＋ 行を追加</button>
+      <button class="small" id="ed-add-ship">＋ 港発・港着をまとめて追加</button>
+    </div>
+    <div class="preview"><span class="lbl" style="display:block">チェック表の「納期」欄</span><span id="ed-preview"></span></div>
+    <div class="lbl">メモ</div>
+    <textarea id="ed-memo" placeholder="例：回答は12/5までにもらう約束"></textarea>
+    <div class="lbl" style="margin-top:12px;">kintone の内容（参照のみ）</div>
+    <dl class="kinfo" id="ed-kinfo"></dl>
+    <div class="panel-foot">
+      <a id="ed-klink" href="#" target="_blank" rel="noopener" style="font-size:12px;color:var(--accent);">kintone でこの注文を開く</a>
+      <div class="bar">
+        <button id="ed-cancel">閉じる</button>
+        <button id="ed-save" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ===== 設定 =====
+const SUPABASE_URL = 'https://cicxvcjnvkynhukbnrns.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNpY3h2Y2pudmt5bmh1a2Jucm5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwNjI4ODYsImV4cCI6MjA5MTYzODg4Nn0.MQs-YYzLJ-gEgvgY7vyw2NGwzqc76TLWIq08GDK8sMQ';
+const KINTONE_RECORD_URL = id => `https://zaihan.cybozu.com/k/27/show#record=${id}`;
+// 上段・下段の並び（区分の値 → 見出し）。初期値は年度が「材工物件」なら「営業あり」
+const KUBUNS = [
+  { v: '営業なし', label: '弊社営業が絡まない', short: '上段' },
+  { v: '営業あり', label: '弊社営業が絡む', short: '下段' },
+];
+const NOUKI_STATUSES = ['見積待ち', '回答待ち', '日程確定', '出荷済', '納品済'];
+const WAIT_STATUSES = ['見積待ち', '回答待ち'];
+const TRANSPORTS = ['配達', '船便', '工場引取り', '現場直送'];
+const EVENT_KINDS = ['希望日', '出荷可能日', '出荷', '港発', '港着', '納入', '引取り'];
+const ARRIVAL_KINDS = ['納入', '港着', '引取り'];
+const KEEP_DAYS = 14;
+
+const DEMO = new URLSearchParams(location.search).has('demo') ;
+const sb = DEMO ? null : supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'kensetsu' } });
+
+// ===== 状態 =====
+let rows = [];          // v_zaihan_check
+let eventsBy = {};      // record_id → [event]
+let memos = [];
+let lastSync = null;
+let filter = { q: '', hatchu: '', tanto: '', done: true, tile: '' };
+let editing = null;     // { row, kubun, nouki_status, transport, memo, events, dirty }
+
+// ===== 共通 =====
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s ?? '').replace(/[\s　]+/g, ' ').trim();
+const WD = ['日', '月', '火', '水', '木', '金', '土'];
+function ymd(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function todayStr() { return ymd(new Date()); }
+function addDays(s, n) { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return ymd(d); }
+function md(s, withWd = true) {
+  if (!s) return '';
+  const d = new Date(s + 'T00:00:00');
+  return `${d.getMonth() + 1}/${d.getDate()}` + (withWd ? `(${WD[d.getDay()]})` : '');
+}
+function mdTs(ts) { if (!ts) return ''; const d = new Date(ts); return `${d.getMonth() + 1}/${d.getDate()}`; }
+function fmtTs(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+function showMsg(text, kind = '') { $('msg').innerHTML = text ? `<div class="banner ${kind}">${text}</div>` : ''; }
+function parseWareki(t) {
+  const s = String(t ?? '').replace(/[０-９．]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  const m = s.match(/R\s*(\d{1,2})\s*[.\/]\s*(\d{1,2})\s*[.\/]\s*(\d{1,2})/i);
+  return m ? ymd(new Date(2018 + +m[1], +m[2] - 1, +m[3])) : null;
+}
+
+// ===== 納期の文章を作る =====
+function eventText(e) {
+  const d = e.event_date ? md(e.event_date) : '日付未定';
+  const t = e.time_text ? ' ' + e.time_text : '';
+  const p = e.place || '';
+  const yotei = e.is_fixed ? '' : '予定';
+  let s;
+  switch (e.kind) {
+    case '希望日': s = `${d}${t} 希望${p ? '（' + p + '）' : ''}`; break;
+    case '出荷可能日': s = `${d}～出荷可能`; break;
+    case '出荷': s = `${d}${t} 出荷${yotei}${p ? '（' + p + '）' : ''}`; break;
+    case '港発': s = `${d}${t} ${p || '港'}発${yotei}`; break;
+    case '港着': s = `${d}${t} ${p || '港'}着${yotei}`; break;
+    case '納入': s = `${d}${t} 納入${yotei}${p ? '（' + p + '）' : ''}`; break;
+    case '引取り': s = `${d}${t} 引取り${yotei}${p ? '（' + p + '）' : ''}`; break;
+    default: s = d;
+  }
+  return s + (e.memo ? `［${e.memo}］` : '');
+}
+function sortEvents(evs) {
+  return [...evs].sort((a, b) => (a.event_date || '9999') < (b.event_date || '9999') ? -1
+    : (a.event_date || '9999') > (b.event_date || '9999') ? 1 : (a.sort_no ?? 0) - (b.sort_no ?? 0));
+}
+function summary(evs, transport) {
+  const list = sortEvents((evs || []).filter(e => e.kind));
+  if (!list.length) return '';
+  return list.map(eventText).join(transport === '船便' ? ' → ' : '　');
+}
+// 届く日（最後の 納入・港着・引取り。無ければ 希望日）
+function targetDate(evs) {
+  const ds = (evs || []).filter(e => e.event_date);
+  const arr = ds.filter(e => ARRIVAL_KINDS.includes(e.kind)).map(e => e.event_date).sort();
+  if (arr.length) return arr[arr.length - 1];
+  const hope = ds.filter(e => e.kind === '希望日').map(e => e.event_date).sort();
+  return hope.length ? hope[hope.length - 1] : null;
+}
+function rowFlags(r) {
+  const evs = eventsBy[r.record_id] || [];
+  const active = r.status === '材料発注中' && r.nouki_status !== '納品済';
+  const t = targetDate(evs);
+  const today = todayStr();
+  const late = active && t && t < today;
+  const soon = active && t && t >= today && t <= addDays(today, 7);
+  const waiting = r.status === '材料発注中' && (WAIT_STATUSES.includes(r.nouki_status)
+    || (!r.nouki_status && /待ち/.test(r.nouki_text || '')));
+  const blank = r.status === '材料発注中' && !r.nouki_status && !evs.length;
+  return { late, soon, waiting, blank, done: r.status !== '材料発注中' };
+}
+
+// ===== 読み込み =====
+async function loadAll() {
+  if (DEMO) { await loadDemo(); render(); return; }
+  try {
+    const [v, ev, mm, lg] = await Promise.all([
+      sb.from('v_zaihan_check').select('*'),
+      sb.from('zaihan_events').select('*').order('sort_no'),
+      sb.from('zaihan_memos').select('*').order('sort_no').order('id'),
+      sb.from('zaihan_sync_log').select('*').order('id', { ascending: false }).limit(1),
+    ]);
+    for (const r of [v, ev, mm, lg]) if (r.error) throw r.error;
+    rows = v.data;
+    const ids = new Set(rows.map(r => r.record_id));
+    eventsBy = {};
+    for (const e of ev.data) if (ids.has(e.record_id)) (eventsBy[e.record_id] ||= []).push(e);
+    memos = mm.data;
+    lastSync = lg.data[0] || null;
+    render();
+  } catch (e) {
+    const m = String(e.message || e);
+    showMsg('読み込めませんでした：' + esc(m) + (/schema|relation|does not exist/.test(m) ? '（sql/21_zaihan_check.sql の実行と、kensetsu スキーマの公開を確認してください）' : ''), 'err');
+  }
+}
+
+let demoLoaded = false;
+async function loadDemo() {
+  if (!demoLoaded) {
+    await new Promise((ok, ng) => { const s = document.createElement('script'); s.src = 'zaihan_demo.js'; s.onload = ok; s.onerror = ng; document.head.appendChild(s); })
+      .catch(() => { window.ZAIHAN_DEMO = []; window.ZAIHAN_DEMO_EXTRA = {}; });
+    const limit = Date.now() - KEEP_DAYS * 86400000;
+    rows = (window.ZAIHAN_DEMO || []).map(r => {
+      const term = +((String(r.nendo).match(/第\s*(\d+)\s*期/) || [])[1] || 0);
+      const zaiko = String(r.nendo).startsWith('材工物件');
+      const x = (window.ZAIHAN_DEMO_EXTRA || {})[r.record_id] || {};
+      return {
+        ...r, order_date: parseWareki(r.order_date_text), term, is_zaiko: zaiko,
+        ordering_ended_at: r.status === '材料発注中' ? null : r.updated_at,
+        kubun: x.kubun || (zaiko ? '営業あり' : '営業なし'), kubun_is_default: !x.kubun,
+        nouki_status: x.nouki_status || null, transport: x.transport || null, memo: x.memo || null,
+      };
+    }).filter(r => r.term >= 47 && (r.status === '材料発注中' || new Date(r.ordering_ended_at).getTime() >= limit));
+    eventsBy = {};
+    for (const [id, x] of Object.entries(window.ZAIHAN_DEMO_EXTRA || {}))
+      eventsBy[id] = (x.events || []).map((e, i) => ({ ...e, sort_no: i + 1 }));
+    memos = [
+      { id: 1, body: '【材料注文予定】開戸橋3工区　ロードエンター いき様より（取り置き済）', done: false, sort_no: 1 },
+      { id: 2, body: '【材料注文予定】浜田橋　川畑様　城ケ崎様', done: false, sort_no: 2 },
+      { id: 3, body: '【出荷証明書あつめ】金久中前歩道橋・柏原橋', done: false, sort_no: 3 },
+      { id: 4, body: '名音トンネル　材料変更対応', done: false, sort_no: 4 },
+      { id: 5, body: '販促品・マウスパッド', done: true, sort_no: 5 },
+    ];
+    lastSync = { started_at: '2026-12-03T06:30:00Z', finished_at: '2026-12-03T06:30:05Z', ok: true, fetched: 3015 };
+    demoLoaded = true;
+    showMsg('デモ表示です（2026-12-03 に kintone から読んだ内容）。入力はこの画面の中だけで、保存されません。', '');
+  }
+}
+
+// ===== 表示 =====
+function filtered() {
+  const q = norm(filter.q).toLowerCase();
+  return rows.filter(r => {
+    const f = rowFlags(r);
+    if (!filter.done && f.done) return false;
+    if (filter.hatchu && norm(r.hatchu_gyosha) !== filter.hatchu) return false;
+    if (filter.tanto && norm(r.tanto_chumon) !== filter.tanto) return false;
+    if (filter.tile === 'wait' && !(f.waiting || f.late)) return false;
+    if (filter.tile === 'late' && !f.late) return false;
+    if (filter.tile === 'soon' && !f.soon) return false;
+    if (filter.tile === 'blank' && !f.blank) return false;
+    if (filter.tile === 'done' && !f.done) return false;
+    if (filter.tile === 'active' && f.done) return false;
+    if (q) {
+      const hay = [r.koji_ryaku, r.koji_seishiki, r.shohin, r.chumon_gyosha, r.hatchu_gyosha, r.nounyu2, r.nouki_text, r.memo]
+        .map(norm).join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function render() {
+  // 同期情報
+  if (DEMO) $('sync-info').textContent = 'デモ表示（kintone 2026-12-03 時点）';
+  else if (lastSync) $('sync-info').textContent = `kintone 最終取込：${fmtTs(lastSync.started_at)}` +
+    (lastSync.ok === false ? '（失敗）' : lastSync.ok ? `（${lastSync.fetched ?? ''}件を確認）` : '（取込中）');
+  else $('sync-info').textContent = 'まだ kintone から取込んでいません。右の「kintone から取込」を押してください';
+
+  // 絞り込みの選択肢
+  fillSelect('f-hatchu', rows.map(r => norm(r.hatchu_gyosha)), filter.hatchu);
+  fillSelect('f-tanto', rows.map(r => norm(r.tanto_chumon)), filter.tanto);
+
+  // タイル
+  const all = rows.filter(r => filter.done || !rowFlags(r).done);
+  const cnt = k => all.filter(r => rowFlags(r)[k]).length;
+  const tiles = [
+    { k: 'active', label: '材料発注中', v: rows.filter(r => r.status === '材料発注中').length },
+    { k: 'wait', label: '回答・見積待ち／予定日超過', v: all.filter(r => { const f = rowFlags(r); return f.waiting || f.late; }).length, cls: 'bad' },
+    { k: 'late', label: '予定日を過ぎた', v: cnt('late'), cls: 'bad' },
+    { k: 'soon', label: '7日以内に届く', v: cnt('soon'), cls: 'warn' },
+    { k: 'blank', label: '日程・状況が未入力', v: cnt('blank') },
+    { k: 'done', label: `納品完了（${KEEP_DAYS}日以内）`, v: rows.filter(r => r.status !== '材料発注中').length },
+  ];
+  $('tiles').innerHTML = tiles.map(t => `<button class="tile ${t.cls || ''} ${filter.tile === t.k ? 'on' : ''}" data-tile="${t.k}">
+    <div class="k">${t.label}</div><div class="v">${t.v}</div></button>`).join('');
+
+  // 表
+  const list = filtered();
+  $('sections').innerHTML = KUBUNS.map((k, i) => {
+    const sec = list.filter(r => r.kubun === k.v);
+    return `<div class="card"><h2>${i === 0 ? '上段' : '下段'}：${esc(k.label)} <span class="cnt">${sec.length}件</span></h2>
+      <div class="tbl-wrap">${tableHtml(sec)}</div></div>`;
+  }).join('');
+
+  // 印刷見出し
+  const now = new Date();
+  $('print-head').textContent = `材料販売チェック表　　印刷 ${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` +
+    (lastSync ? `　　kintone 取込 ${fmtTs(lastSync.started_at)}` : '') +
+    (filter.q || filter.hatchu || filter.tanto || filter.tile ? '　　※絞り込み表示' : '');
+
+  renderMemos();
+}
+
+function fillSelect(id, values, cur) {
+  const el = $(id);
+  const opts = [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ja'));
+  el.innerHTML = '<option value="">すべて</option>' + opts.map(v => `<option ${v === cur ? 'selected' : ''}>${esc(v)}</option>`).join('');
+}
+
+function tableHtml(sec) {
+  if (!sec.length) return '<div class="empty">該当する注文はありません</div>';
+  // 工事ごとにまとめる（工事の並び＝その工事の最新の注文日の新しい順）
+  const groups = new Map();
+  for (const r of sec) {
+    const g = norm(r.koji_ryaku) || '（工事名なし）';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(r);
+  }
+  const key = r => (r.order_date || '0000-00-00') + String(r.record_id).padStart(8, '0');
+  const gs = [...groups.values()].map(g => g.sort((a, b) => key(b).localeCompare(key(a))))
+    .sort((a, b) => key(b[0]).localeCompare(key(a[0])));
+  let html = `<table class="chk"><colgroup><col class="c-date"><col class="c-koji"><col class="c-shohin"><col class="c-chumon"><col class="c-hatchu"><col class="c-status"><col class="c-nouki"><col class="c-nounyu"><col class="c-kubun"></colgroup>
+    <thead><tr><th>注文日</th><th>工事名（略名）</th><th>主な商品</th><th>注文業者名</th><th>発注業者名</th><th>状況</th><th>納期</th><th>納入先2（現場事務所など）</th><th class="c-kubun">区分</th></tr></thead><tbody>`;
+  for (const g of gs) g.forEach((r, i) => { html += rowHtml(r, i === 0); });
+  return html + '</tbody></table>';
+}
+
+function noukiHtml(r) {
+  const evs = eventsBy[r.record_id] || [];
+  const parts = [];
+  const s = r.nouki_status;
+  if (s) parts.push(`<span class="badge ${WAIT_STATUSES.includes(s) ? 'b-wait' : s === '納品済' ? 'b-done' : s === '出荷済' ? 'b-ship' : 'b-fix'}">${esc(s)}</span>`);
+  if (r.transport) parts.push(`<span class="badge b-tr">${esc(r.transport)}</span>`);
+  const sm = summary(evs, r.transport);
+  if (sm) parts.push(esc(sm));
+  let html = parts.join('');
+  if (r.memo) html += `<span class="nmemo">${esc(r.memo)}</span>`;
+  const kt = norm(r.nouki_text);
+  if (s || sm || r.memo) {
+    if (kt) html += `<span class="ksub">kintone：${esc(kt)}</span>`;
+  } else {
+    html += kt ? (/待ち|要確認/.test(kt) ? `<span class="red">${esc(kt)}</span>` : esc(kt)) : '';
+  }
+  return html;
+}
+
+function rowHtml(r, first) {
+  const f = rowFlags(r);
+  const cls = ['row', first ? 'gtop' : '', f.late ? 'late' : f.soon ? 'soon' : '', f.done ? 'done' : ''].join(' ');
+  const st = r.status === '材料発注中' ? '材料発注中'
+    : `${esc(r.status || '（空欄）')}${r.ordering_ended_at ? `<span class="ksub">${mdTs(r.ordering_ended_at)}</span>` : ''}`;
+  const k = KUBUNS.find(x => x.v === r.kubun) || KUBUNS[0];
+  return `<tr class="${cls}" data-id="${r.record_id}">
+    <td>${esc(norm(r.order_date_text))}</td>
+    <td>${esc(norm(r.koji_ryaku))}</td>
+    <td>${esc(norm(r.shohin))}</td>
+    <td>${esc(norm(r.chumon_gyosha))}</td>
+    <td>${esc(norm(r.hatchu_gyosha))}</td>
+    <td>${st}</td>
+    <td>${noukiHtml(r)}</td>
+    <td>${esc(norm(r.nounyu2))}</td>
+    <td class="kubun"><button class="kubun-btn ${r.kubun_is_default ? 'def' : ''}" data-kubun="${r.record_id}" title="${r.kubun_is_default ? '初期値（年度から判定）。' : ''}クリックで上段・下段を入れ替え">${k.short}</button></td>
+  </tr>`;
+}
+
+// ===== メモ =====
+function renderMemos() {
+  const showDone = $('memo-showdone').checked;
+  const list = memos.filter(m => showDone || !m.done);
+  $('memo-list').innerHTML = list.length ? list.map(m => `<div class="memo-item ${m.done ? 'done' : ''}" data-mid="${m.id}">
+      <input type="checkbox" class="no-print" ${m.done ? 'checked' : ''} title="済">
+      <input type="text" value="${esc(m.body)}">
+      <button class="small no-print" data-mdel="${m.id}" title="削除">×</button></div>`).join('')
+    : '<div class="note">メモはありません</div>';
+}
+async function memoSave(m) {
+  if (DEMO) return;
+  const { error } = await sb.from('zaihan_memos').update({ body: m.body, done: m.done, updated_at: new Date().toISOString() }).eq('id', m.id);
+  if (error) showMsg('メモを保存できませんでした：' + esc(error.message), 'err');
+}
+async function memoAdd() {
+  const body = $('memo-new').value.trim();
+  if (!body) { $('memo-new').focus(); return; }
+  const sort_no = Math.max(0, ...memos.map(m => m.sort_no || 0)) + 1;
+  if (DEMO) memos.push({ id: Date.now(), body, done: false, sort_no });
+  else {
+    const { data, error } = await sb.from('zaihan_memos').insert({ body, sort_no }).select().single();
+    if (error) { showMsg('メモを追加できませんでした：' + esc(error.message), 'err'); return; }
+    memos.push(data);
+  }
+  $('memo-new').value = '';
+  renderMemos();
+}
+async function memoDelete(id) {
+  const m = memos.find(x => x.id === id);
+  if (!m || !confirm(`このメモを削除しますか？\n${m.body}`)) return;
+  if (!DEMO) {
+    const { error } = await sb.from('zaihan_memos').delete().eq('id', id);
+    if (error) { showMsg('メモを削除できませんでした：' + esc(error.message), 'err'); return; }
+  }
+  memos = memos.filter(x => x.id !== id);
+  renderMemos();
+}
+
+// ===== 区分の切り替え（一覧のボタン） =====
+async function toggleKubun(id) {
+  const r = rows.find(x => x.record_id === id);
+  if (!r) return;
+  const next = r.kubun === KUBUNS[0].v ? KUBUNS[1].v : KUBUNS[0].v;
+  if (!DEMO) {
+    const { error } = await sb.rpc('zaihan_set_kubun', { p_record_id: id, p_kubun: next });
+    if (error) { showMsg('区分を変更できませんでした：' + esc(error.message), 'err'); return; }
+  }
+  r.kubun = next; r.kubun_is_default = false;
+  render();
+}
+
+// ===== 編集パネル =====
+function openEditor(id) {
+  const r = rows.find(x => x.record_id === id);
+  if (!r) return;
+  editing = {
+    row: r, kubun: r.kubun, nouki_status: r.nouki_status || '', transport: r.transport || '', memo: r.memo || '',
+    events: (eventsBy[id] || []).map(e => ({ kind: e.kind, event_date: e.event_date || '', time_text: e.time_text || '', place: e.place || '', is_fixed: !!e.is_fixed, memo: e.memo || '' })),
+    dirty: false,
+  };
+  if (!editing.events.length) editing.events.push(blankEvent(r));
+  $('ed-title').textContent = `${norm(r.koji_ryaku)}　${norm(r.shohin)}`;
+  $('ed-meta').textContent = `注文日 ${norm(r.order_date_text)}　${norm(r.chumon_gyosha)} → ${norm(r.hatchu_gyosha)}　状況：${r.status || '（空欄）'}　kintone No.${r.record_id}`;
+  $('ed-memo').value = editing.memo;
+  $('ed-klink').href = KINTONE_RECORD_URL(r.record_id);
+  const kv = [['納期', r.nouki_text], ['納入先2', r.nounyu2], ['納入先', r.nounyu], ['年度', r.nendo], ['現場コード', r.site_code],
+    ['施主', r.seshu], ['元請業者', r.motouke], ['担当(注文業者側)', r.tanto_chumon], ['担当(発注業者側)', r.tanto_hatchu],
+    ['工事名（正式）', r.koji_seishiki]];
+  $('ed-kinfo').innerHTML = kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(norm(v)) || '―'}</dd>`).join('');
+  renderEditor();
+  $('ov').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+function blankEvent(r, kind = '') {
+  return { kind: kind || (r && /希望/.test(r.nouki_text || '') ? '希望日' : '納入'), event_date: '', time_text: '', place: '', is_fixed: false, memo: '' };
+}
+function pillsHtml(list, cur, attr, waitList = []) {
+  return list.map(v => `<button type="button" class="pill ${cur === v ? 'on' : ''} ${waitList.includes(v) ? 'wait' : ''}" data-${attr}="${esc(v)}">${esc(v)}</button>`).join('');
+}
+function renderEditor() {
+  const e = editing;
+  $('ed-kubun').innerHTML = KUBUNS.map(k => `<button type="button" class="pill ${e.kubun === k.v ? 'on' : ''}" data-kubun-v="${k.v}">${k.short}：${esc(k.label)}</button>`).join('');
+  $('ed-status').innerHTML = pillsHtml(NOUKI_STATUSES, e.nouki_status, 'st', WAIT_STATUSES);
+  $('ed-transport').innerHTML = pillsHtml(TRANSPORTS, e.transport, 'tr');
+  $('ed-events').innerHTML = e.events.map((ev, i) => `<tr data-i="${i}">
+    <td><select data-f="kind">${EVENT_KINDS.map(k => `<option ${ev.kind === k ? 'selected' : ''}>${k}</option>`).join('')}</select></td>
+    <td><input type="date" data-f="event_date" value="${esc(ev.event_date)}"></td>
+    <td><input data-f="time_text" value="${esc(ev.time_text)}" placeholder="AM・午後"></td>
+    <td><input data-f="place" value="${esc(ev.place)}" placeholder="${ev.kind === '港発' ? '鹿児島港' : ev.kind === '港着' ? '亀徳港' : ''}"></td>
+    <td><select data-f="is_fixed"><option value="0" ${ev.is_fixed ? '' : 'selected'}>予定</option><option value="1" ${ev.is_fixed ? 'selected' : ''}>確定</option></select></td>
+    <td><input data-f="memo" value="${esc(ev.memo)}"></td>
+    <td><button type="button" class="small" data-del="${i}" title="この行を削除">×</button></td></tr>`).join('');
+  updatePreview();
+}
+function updatePreview() {
+  const e = editing;
+  const sm = summary(e.events.filter(x => x.event_date || x.place || x.time_text), e.transport);
+  const parts = [];
+  if (e.nouki_status) parts.push(`<span class="badge ${WAIT_STATUSES.includes(e.nouki_status) ? 'b-wait' : 'b-fix'}">${esc(e.nouki_status)}</span>`);
+  if (e.transport) parts.push(`<span class="badge b-tr">${esc(e.transport)}</span>`);
+  parts.push(sm ? esc(sm) : '<span class="note">（日程が未入力）</span>');
+  $('ed-preview').innerHTML = parts.join('');
+}
+function closeEditor(force = false) {
+  if (!force && editing && editing.dirty && !confirm('保存していない変更があります。閉じてもよいですか？')) return;
+  $('ov').classList.remove('open');
+  document.body.style.overflow = '';
+  editing = null;
+}
+async function saveEditor() {
+  const e = editing;
+  // 入力チェック: 日付も場所も時間も無い行は捨てる。日付が無い行は場所か時間が必要
+  const evs = e.events.filter(x => x.event_date || x.place || x.time_text || x.memo);
+  for (const x of evs) {
+    if (!x.event_date && !['希望日', '出荷可能日'].includes(x.kind) && !x.time_text && !x.place) {
+      alert(`「${x.kind}」の行に日付を入れてください`); return;
+    }
+  }
+  e.memo = $('ed-memo').value;
+  const extra = { kubun: e.kubun, nouki_status: e.nouki_status, transport: e.transport, memo: e.memo };
+  const payload = evs.map((x, i) => ({ ...x, sort_no: i + 1 }));
+  $('ed-save').disabled = true;
+  try {
+    if (!DEMO) {
+      const { error } = await sb.rpc('zaihan_save', { p_record_id: e.row.record_id, p_extra: extra, p_events: payload });
+      if (error) throw error;
+    }
+    const r = e.row;
+    r.kubun = e.kubun; r.kubun_is_default = false;
+    r.nouki_status = e.nouki_status || null; r.transport = e.transport || null; r.memo = e.memo.trim() || null;
+    eventsBy[r.record_id] = payload.map(x => ({ ...x, event_date: x.event_date || null }));
+    closeEditor(true);
+    render();
+    showMsg(`保存しました：${esc(norm(r.koji_ryaku))}　${esc(norm(r.shohin))}`, 'ok');
+    setTimeout(() => { if ($('msg').textContent.startsWith('保存しました')) showMsg(DEMO ? 'デモ表示です。入力はこの画面の中だけで、保存されません。' : ''); }, 4000);
+  } catch (err) {
+    alert('保存できませんでした：' + (err.message || err));
+  } finally {
+    $('ed-save').disabled = false;
+  }
+}
+
+// ===== kintone から取込 =====
+async function syncNow() {
+  if (DEMO) { alert('デモ表示では取込できません'); return; }
+  const btn = $('btn-sync');
+  btn.disabled = true; btn.textContent = '取込中…';
+  showMsg('kintone から読み込んでいます（10〜20秒ほどかかります）…');
+  try {
+    const { data, error } = await sb.functions.invoke('kintone-zaihan-sync', { method: 'POST', body: {} });
+    if (error) {
+      let m = error.message;
+      try { const b = await error.context.json(); if (b && b.message) m = b.message; } catch (_) {}
+      throw new Error(m);
+    }
+    if (!data || !data.ok) throw new Error(data && data.message || '不明なエラー');
+    await loadAll();
+    showMsg(`取込みました：kintone ${data.fetched}件を確認（新規 ${data.inserted}件・変更 ${data.changed}件・発注中でなくなった ${data.ended}件）`, 'ok');
+  } catch (e) {
+    showMsg('取込できませんでした：' + esc(e.message || e), 'err');
+    await loadAll();
+  } finally {
+    btn.disabled = false; btn.textContent = 'kintone から取込';
+  }
+}
+
+// ===== イベント =====
+$('btn-sync').onclick = syncNow;
+$('btn-print').onclick = () => window.print();
+$('f-q').oninput = e => { filter.q = e.target.value; render(); };
+$('f-hatchu').onchange = e => { filter.hatchu = e.target.value; render(); };
+$('f-tanto').onchange = e => { filter.tanto = e.target.value; render(); };
+$('f-done').onchange = e => { filter.done = e.target.checked; render(); };
+$('f-clear').onclick = () => {
+  filter = { q: '', hatchu: '', tanto: '', done: true, tile: '' };
+  $('f-q').value = ''; $('f-done').checked = true; render();
+};
+$('tiles').onclick = e => {
+  const t = e.target.closest('[data-tile]'); if (!t) return;
+  filter.tile = filter.tile === t.dataset.tile ? '' : t.dataset.tile;
+  if (['done'].includes(filter.tile)) { filter.done = true; $('f-done').checked = true; }
+  render();
+};
+$('sections').onclick = e => {
+  const kb = e.target.closest('[data-kubun]');
+  if (kb) { e.stopPropagation(); toggleKubun(+kb.dataset.kubun); return; }
+  const tr = e.target.closest('tr.row');
+  if (tr) openEditor(+tr.dataset.id);
+};
+$('memo-add').onclick = memoAdd;
+$('memo-new').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) memoAdd(); };
+$('memo-showdone').onchange = renderMemos;
+$('memo-list').onchange = e => {
+  const it = e.target.closest('[data-mid]'); if (!it) return;
+  const m = memos.find(x => x.id === +it.dataset.mid); if (!m) return;
+  if (e.target.type === 'checkbox') { m.done = e.target.checked; memoSave(m); renderMemos(); }
+  else { const v = e.target.value.trim(); if (!v) { e.target.value = m.body; return; } m.body = v; memoSave(m); }
+};
+$('memo-list').onclick = e => { const d = e.target.closest('[data-mdel]'); if (d) memoDelete(+d.dataset.mdel); };
+
+$('ov').onclick = e => {
+  if (e.target === $('ov')) { closeEditor(); return; }
+  const ed = editing; if (!ed) return;
+  const t = e.target;
+  if (t.dataset.kubunV) { ed.kubun = t.dataset.kubunV; ed.dirty = true; renderEditor(); }
+  else if (t.dataset.st !== undefined) { ed.nouki_status = ed.nouki_status === t.dataset.st ? '' : t.dataset.st; ed.dirty = true; renderEditor(); }
+  else if (t.dataset.tr !== undefined) { ed.transport = ed.transport === t.dataset.tr ? '' : t.dataset.tr; ed.dirty = true; renderEditor(); }
+  else if (t.dataset.del !== undefined) { ed.events.splice(+t.dataset.del, 1); ed.dirty = true; renderEditor(); }
+};
+$('ed-events').oninput = e => {
+  const tr = e.target.closest('tr[data-i]'); if (!tr || !editing) return;
+  const ev = editing.events[+tr.dataset.i]; const f = e.target.dataset.f;
+  ev[f] = f === 'is_fixed' ? e.target.value === '1' : e.target.value;
+  editing.dirty = true;
+  if (f === 'kind') renderEditor(); else updatePreview();
+};
+$('ed-events').onchange = $('ed-events').oninput;
+$('ed-add').onclick = () => { editing.events.push(blankEvent(editing.row)); editing.dirty = true; renderEditor(); };
+$('ed-add-ship').onclick = () => {
+  editing.events = editing.events.filter(x => x.event_date || x.place || x.time_text);
+  editing.events.push(blankEvent(null, '港発'), blankEvent(null, '港着'));
+  if (!editing.transport) editing.transport = '船便';
+  editing.dirty = true; renderEditor();
+};
+$('ed-memo').oninput = () => { if (editing) editing.dirty = true; };
+$('ed-cancel').onclick = () => closeEditor();
+$('ed-save').onclick = saveEditor;
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && editing) closeEditor();
+  if ((e.ctrlKey || e.metaKey) && e.key === 's' && editing) { e.preventDefault(); saveEditor(); }
+});
+// 別の画面から戻ったとき、編集中でなければ読み直す（他の人の入力を反映）
+let lastLoad = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !editing && !DEMO && Date.now() - lastLoad > 30000) { lastLoad = Date.now(); loadAll(); }
+});
+
+loadAll();
+</script>
+</body>
+</html>
