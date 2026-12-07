@@ -158,7 +158,30 @@ button,input,select,textarea{font:inherit;color:inherit}
 .users{display:flex;flex-direction:column;gap:4px}
 .users button{text-align:left;background:none;border:1px solid var(--line);border-radius:var(--r);padding:6px 10px;cursor:pointer}
 .users button:hover{border-color:#bbb}
-#viewBtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+#viewBtn[aria-pressed="true"],#roomBtn[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.rcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-bottom:20px}
+.rcard{text-align:left;background:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 12px;cursor:pointer;font:inherit;color:inherit}
+.rcard:hover{border-color:#bbb}
+.rcard .fl{font-size:11px;color:var(--muted)}
+.rcard .nm{font-size:15px;font-weight:700;margin:2px 0 8px}
+.rcard .nm .cap{font-size:11px;font-weight:400;color:var(--muted);margin-left:4px}
+.rcard .st{display:inline-block;font-size:12px;font-weight:700;border-radius:4px;padding:1px 8px;color:#fff;background:#2f8f5b}
+.rcard.busy{background:#fdf1ef;border-color:#d9897f}
+.rcard.busy .st{background:#c0392b}
+.rcard .sub{font-size:12px;color:#555;margin-top:6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rtl{background:#fff;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.rtl-row{display:grid;grid-template-columns:150px 1fr;align-items:center;gap:8px;margin-bottom:6px}
+.rtl-row .lb{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rtl-row .lb small{color:var(--muted);margin-right:4px}
+.rtl-lane{position:relative;height:28px;background:#f4f3ef;border-radius:4px}
+.rtl-hours{position:relative;height:16px;font-size:11px;color:var(--muted)}
+.rtl-hours span{position:absolute;transform:translateX(-50%)}
+.rtl-grid{position:absolute;top:0;bottom:0;width:1px;background:#e6e5df}
+.rtl-bar{position:absolute;top:3px;bottom:3px;border-radius:4px;background:#dfe9f7;border:1px solid #9db8e0;color:#1d3f73;font-size:11px;line-height:20px;padding:0 5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;cursor:pointer;font:inherit;font-size:11px;text-align:left}
+.rtl-bar.past{opacity:.5}
+.rtl-bar.now{background:#fbe3df;border-color:#d9897f;color:#7a2318}
+.rtl-now{position:absolute;top:-2px;bottom:-2px;width:2px;background:#c0392b;pointer-events:none}
+@media(max-width:640px){.rtl-row{grid-template-columns:96px 1fr}}
 .ext-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .ext-head h2{font-size:18px}
 .extlist{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;align-items:start}
@@ -207,6 +230,7 @@ button,input,select,textarea{font:inherit;color:inherit}
       <ul id="results" hidden></ul>
     </div>
     <button id="viewBtn" class="btn" type="button" aria-pressed="false">内線一覧</button>
+    <button id="roomBtn" class="btn" type="button" aria-pressed="false">会議室</button>
     <button id="importBtn" class="btn" type="button" hidden title="勤怠システムの在席CSV、サイボウズのスケジュールCSV">CSVを取り込む</button>
     <input id="csvFile" type="file" accept=".csv,text/csv" hidden>
     <button id="editBtn" class="btn" type="button" aria-pressed="false" hidden>編集モード</button>
@@ -222,6 +246,11 @@ button,input,select,textarea{font:inherit;color:inherit}
   <section id="extView" hidden>
     <div class="ext-head"><h2>内線番号一覧</h2><span class="hint" id="extStamp"></span><button class="btn" id="printBtn" type="button">印刷</button></div>
     <div class="extlist" id="extList"></div>
+  </section>
+  <section id="roomView" hidden>
+    <div class="ext-head"><h2>会議室</h2><span class="hint" id="roomStamp"></span></div>
+    <div class="rcards" id="roomCards"></div>
+    <div class="rtl" id="roomTl"></div>
   </section>
 </div>
 <aside id="sheet" class="sheet" hidden></aside>
@@ -334,7 +363,8 @@ function evSpan(e){const hd=halfDay(e);
   const st=toDate(e.start_date,e.start_time,false);let en;
   if(e.end_time)en=toDate(e.end_date,e.end_time,false);else if(e.start_time&&e.end_date===e.start_date)en=new Date(st.getTime()+60*60000);else en=toDate(e.end_date,"",true);
   return{st,en,allDay:!e.start_time};}
-const AWAY=/外出|往訪|出張|直行|直帰|現場|入札|銀行|移動|会合/;
+// 会合は札を出さない（12/07 武田さん。会食などが多く、在席の丸を優先）→ 詳細の「今日の予定」にだけ出る
+const AWAY=/外出|往訪|出張|直行|直帰|現場|入札|銀行|移動/;
 const kindClass=k=>/休|私用/.test(k)?"k-off":AWAY.test(k)?"k-out":/会議|来訪|打合/.test(k)?"k-mtg":"k-etc";
 const kindShort=k=>/休/.test(k)?"休":(String(k||"").replace(/[【】\[\]\-－ー―\s]/g,"")||"予定").slice(0,2);
 function schToday(p){if(!p)return[];const t=ymd(new Date());
@@ -364,8 +394,9 @@ const seatsOf=(p,D)=>seatIdsOf(p).map(id=>D.seatById[id]).filter(Boolean);
 
 /* ---------- render ---------- */
 function render(){if(drag){pendingRender=true;return;}renderTabs();
-  const list=S.view==="list";$("#wrap").hidden=list;$("#legend").hidden=list;$("#extView").hidden=!list;$("#floors").style.visibility=list?"hidden":"";
-  if(list)renderExtList();else{renderPlan();renderLegend();}
+  const list=S.view==="list",rv=S.view==="rooms",pl=S.view==="plan";
+  $("#wrap").hidden=!pl;$("#legend").hidden=!pl;$("#extView").hidden=!list;$("#roomView").hidden=!rv;$("#floors").style.visibility=pl?"":"hidden";
+  if(list)renderExtList();else if(rv)renderRooms();else{renderPlan();renderLegend();}
   if(S.sheet&&["detail","phone","room"].includes(S.sheet.mode)&&!(S.sheet.mode==="phone"&&S.edit))renderSheet();}
 function renderTabs(){
   const D=derive(),nav=$("#floors");nav.replaceChildren();
@@ -394,7 +425,7 @@ function renderPlan(){
     const extText=E.shared?`☎ ${E.ext}`:(E.ext?"内線 "+E.ext:(p?"内線 —":""));
     plan.append(h("button",{type:"button",class:"seat"+(p?"":" empty")+(S.hl===s.id?" hl":"")+(selected("seat",s.id)?" sel":"")+(selPhone&&s.phone_id===selPhone?" ph-hl":"")+(S.hlPhone&&s.phone_id===S.hlPhone?" ph-pulse":"")+(!both&&((A&&A.state!=="in")||(N&&(/休|私用/.test(N.kind)||AWAY.test(N.kind))))?" absent":"")+(s.rot===90?" r90":""),"data-id":s.id,
       style:`left:${s.x}px;top:${s.y}px;${s.rot&&s.rot!==90?`transform:rotate(${s.rot}deg);`:""}${p?hbStyle(p.honbu):""}`,"aria-label":p?`${p.name} 内線 ${E.ext||"なし"}${E.shared?"（共用）":""}`:`空席 ${s.floor} 席${D.seatNo[s.id]}`,title:[A?A.label+(A.note?"　"+A.note:""):"",N?`${N.kind||"予定"} ${evTimeText(N)}`:""].filter(Boolean).join("\n")||null},
-      N?h("span",{class:"sch "+kindClass(N.kind)},kindShort(N.kind)):null,(A&&(!N||both))?h("span",{class:"att "+A.state+(A.note?" memo":""),"aria-hidden":"true"}):null,
+      N?h("span",{class:"sch "+kindClass(N.kind)},kindShort(N.kind)):null,(A&&(!N||both||kindClass(N.kind)==="k-mtg"))?h("span",{class:"att "+A.state+(A.note?" memo":""),"aria-hidden":"true"}):null,
       (s.rot===90&&p&&/[\s　]/.test(p.name))?h("span",{class:"nm"},...p.name.split(/[\s　]+/).flatMap((t,i)=>i?[h("br"),t]:[t])):h("span",{class:"nm",text:p?dispName(p.name):"空席"}),extText?h("span",{class:"ext"+(E.shared?" shared":""),text:extText}):null));}
   for(const ph of S.phones.filter(x=>x.floor===S.floor&&x.on_map&&x.x!=null)){
     const n=(D.seatsByPhone[ph.id]||[]).length;if(!S.edit&&n===1)continue;
@@ -417,6 +448,34 @@ function renderLegend(){
   if(S.schAsOf){const nowN=used.filter(st=>schNow(D.bySeat[st.id])).length;
     el.append(h("span",{class:"lg"},h("span",{class:"sch k-out",style:"position:static"},"予定"),`予定中 ${nowN}名（サイボウズ ${fmtTime(S.schAsOf)} 取り込み）`));}
   if(S.phones.some(x=>x.floor===S.floor&&x.on_map))el.append(h("span",{text:"☎ は共用電話（クリックで使う人を表示）"}));
+}
+// 会議室の一覧：上に今の状態（カード）、下に今日の予約（タイムライン）。サイボウズの施設名がある部屋だけ
+const RTL_START=8,RTL_END=19;
+function renderRooms(){
+  const fo=f=>FLOORS.indexOf(f);
+  const rooms=S.areas.filter(a=>a.facility).sort((a,b)=>fo(a.floor)-fo(b.floor)||a.y-b.y||a.x-b.x);
+  const now=new Date(),cards=$("#roomCards"),tl=$("#roomTl");cards.replaceChildren();tl.replaceChildren();
+  $("#roomStamp").textContent=S.roomAsOf?`サイボウズ ${fmtTime(S.roomAsOf)} 時点`:"予約情報はまだ取り込まれていません";
+  if(!rooms.length){cards.append(h("p",{class:"muted",text:"会議室が登録されていません。"}));tl.hidden=true;return;}
+  tl.hidden=false;
+  const name=a=>a.label||a.facility;
+  for(const a of rooms){const R=roomStatus(a.facility),cap=capOf(a.facility);
+    cards.append(h("button",{type:"button",class:"rcard"+(R.cur?" busy":""),onclick:()=>openSheet("room",a.id)},
+      h("div",{class:"fl",text:a.floor}),
+      h("div",{class:"nm"},name(a),cap?h("span",{class:"cap",text:cap}):null),
+      h("span",{class:"st",text:R.cur?`使用中 〜${hm(evSpan(R.cur).en)}`:"空き"}),
+      h("div",{class:"sub",text:R.cur?(R.cur.title||R.cur.kind||""):(R.next?`次 ${hm(evSpan(R.next).st)}〜 ${R.next.title||R.next.kind||""}`:(!S.roomAsOf?"予約情報なし":R.evs.length?"この後の予約なし":"本日の予約なし"))})));}
+  const day0=new Date(now.getFullYear(),now.getMonth(),now.getDate()),t0=new Date(day0.getTime()+RTL_START*3600e3),t1=new Date(day0.getTime()+RTL_END*3600e3);
+  const pct=d=>Math.max(0,Math.min(100,(d-t0)/(t1-t0)*100));
+  const hours=h("div",{class:"rtl-hours"});
+  for(let i=RTL_START;i<=RTL_END;i+=1)if((i-RTL_START)%2===0)hours.append(h("span",{style:`left:${(i-RTL_START)/(RTL_END-RTL_START)*100}%`,text:i+":00"}));
+  tl.append(h("div",{class:"rtl-row"},h("div"),hours));
+  for(const a of rooms){const lane=h("div",{class:"rtl-lane"});
+    for(let i=RTL_START+1;i<RTL_END;i++)lane.append(h("div",{class:"rtl-grid",style:`left:${(i-RTL_START)/(RTL_END-RTL_START)*100}%`}));
+    for(const e of roomDay(a.facility,now)){const{st,en}=evSpan(e);if(en<=t0||st>=t1)continue;const l=pct(st),w=Math.max(pct(en)-l,1.5);
+      lane.append(h("button",{type:"button",class:"rtl-bar"+(st<=now&&now<en?" now":en<=now?" past":""),style:`left:${l}%;width:${w}%`,title:`${evTimeText(e)} ${e.title||e.kind||""}`,onclick:()=>openSheet("room",a.id)},e.title||e.kind||"予約"));}
+    if(now>=t0&&now<t1)lane.append(h("div",{class:"rtl-now",style:`left:${pct(now)}%`}));
+    tl.append(h("div",{class:"rtl-row"},h("div",{class:"lb",title:a.facility},h("small",{text:a.floor}),name(a)),lane));}
 }
 function renderExtList(){
   const D=derive(),wrap=$("#extList");wrap.replaceChildren();
@@ -739,7 +798,12 @@ $("#addSeat").addEventListener("click",async()=>{const p=freeSpot(SW,SH,[...S.se
 $("#addPhone").addEventListener("click",async()=>{
   const{data,error}=await sb.from('seat_phones').insert({floor:S.floor,ext:"",label:"",on_map:true}).select('id').single();
   if(error){toast("追加できませんでした");return;}await loadAll();openSheet("phone",data.id);toast("内線番号と、使う席を選んでください");});
-$("#viewBtn").addEventListener("click",()=>{S.view=S.view==="list"?"plan":"list";$("#viewBtn").setAttribute("aria-pressed",String(S.view==="list"));$("#viewBtn").textContent=S.view==="list"?"座席表に戻る":"内線一覧";closeSheet();render();});
+// 表示の切り替え：plan＝座席表／list＝内線一覧／rooms＝会議室
+function setView(v){S.view=v;
+  $("#viewBtn").setAttribute("aria-pressed",String(v==="list"));$("#viewBtn").textContent=v==="list"?"座席表に戻る":"内線一覧";
+  $("#roomBtn").setAttribute("aria-pressed",String(v==="rooms"));$("#roomBtn").textContent=v==="rooms"?"座席表に戻る":"会議室";}
+$("#viewBtn").addEventListener("click",()=>{setView(S.view==="list"?"plan":"list");closeSheet();render();});
+$("#roomBtn").addEventListener("click",()=>{setView(S.view==="rooms"?"plan":"rooms");closeSheet();render();});
 $("#printBtn").addEventListener("click",()=>window.print());
 $("#addArea").addEventListener("click",async()=>{const p=freeSpot(240,160,S.areas.filter(a=>a.floor===S.floor));
   const{data,error}=await sb.from('seat_areas').insert({floor:S.floor,x:p.x,y:p.y,w:240,h:160,label:"新しいエリア"}).select('id').single();
@@ -764,7 +828,7 @@ function search(){
       h("span",{class:"sub",text:`${p.honbu||""}${p.dept?" / "+p.dept:""}・${s?[...new Set(seatsOf(p,D).map(x=>x.floor))].join("・"):"座席未登録"}`}))));}
   res.hidden=false;
 }
-function toPlan(){if(S.view!=="plan"){S.view="plan";$("#viewBtn").setAttribute("aria-pressed","false");$("#viewBtn").textContent="内線一覧";}}
+function toPlan(){if(S.view!=="plan")setView("plan");}
 function jumpPhone(id){
   const ph=S.phones.find(x=>x.id===id);if(!ph)return;res.hidden=true;q.value="";toPlan();
   S.floor=ph.floor;S.hlPhone=id;setTimeout(()=>{S.hlPhone=null;},2600);render();openSheet("phone",id);
@@ -811,7 +875,7 @@ $("#loginForm").addEventListener("submit",async e=>{
   if(error){showLoginErr("ログインに失敗しました：メールアドレスまたはパスワードが違います");return;}
   start(data.session);
 });
-setInterval(()=>{if(S.loaded&&!drag&&S.view==="plan"&&(S.schAsOf||S.roomAsOf))renderPlan();},60000);
+setInterval(()=>{if(!S.loaded||drag)return;if(S.view==="plan"&&(S.schAsOf||S.roomAsOf))renderPlan();else if(S.view==="rooms")renderRooms();},60000);
 window.addEventListener("focus",()=>{if(S.loaded&&!drag)loadAll();});
 (async()=>{const{data:{session}}=await sb.auth.getSession();if(!session){$("#loginView").hidden=false;return;}start(session);})();
 </script>
