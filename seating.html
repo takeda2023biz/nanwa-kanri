@@ -246,20 +246,23 @@ try{const f=localStorage.getItem("seat-floor");if(FLOORS.includes(f))S.floor=f;}
 
 /* ---------- data ---------- */
 async function loadAll(){
-  const [s,a,p,ph,att,sc,rs]=await Promise.all([
+  const [s,a,p,ph,att,sc,rs,pr]=await Promise.all([
     sb.from('seats').select('id,floor,x,y,phone_id,rot'),
     sb.from('seat_areas').select('*'),
     sb.rpc('seat_directory'),
     sb.from('seat_phones').select('id,floor,ext,label,on_map,x,y'),
     sb.from('seat_attendance').select('employee_id,status,punch,note,as_of'),
     sb.from('seat_schedules').select('id,employee_id,start_date,start_time,end_date,end_time,kind,title,as_of'),
-    sb.from('seat_room_schedules').select('id,facility,start_date,start_time,end_date,end_time,kind,title,as_of')
+    sb.from('seat_room_schedules').select('id,facility,start_date,start_time,end_date,end_time,kind,title,as_of'),
+    sb.from('seat_presence').select('employee_id,day,present,updated_at')
   ]);
   const err=s.error||a.error||p.error||ph.error;
   if(err){console.error(err);toast("データの読み込みに失敗しました。再読み込みしてください");return false;}
   S.seats=s.data||[];S.areas=a.data||[];S.phones=ph.data||[];S.people=(p.data||[]).map(x=>({...x,id:String(x.id)}));S.loaded=true;
   S.att={};S.attAsOf=null;
   if(!att.error){for(const r of att.data||[]){S.att[r.employee_id]=r;if(!S.attAsOf||r.as_of>S.attAsOf)S.attAsOf=r.as_of;}}
+  S.presence={};
+  if(pr&&!pr.error){for(const r of pr.data||[])S.presence[r.employee_id]=r;}
   S.sch={};S.schAsOf=null;
   if(sc&&!sc.error){for(const r of sc.data||[]){(S.sch[r.employee_id]||=[]).push(r);if(!S.schAsOf||r.as_of>S.schAsOf)S.schAsOf=r.as_of;}}
   S.rooms={};S.roomAsOf=null;
@@ -296,15 +299,22 @@ const phoneUsers=(ph,D)=>(D.seatsByPhone[ph.id]||[]).map(st=>D.bySeat[st.id]).fi
 const shortName=n=>String(n||"").split(/[\s　]/)[0];
 /* ---------- 在席 ---------- */
 const VARIANT={"﨑":"崎","邊":"辺","邉":"辺","濵":"浜","濱":"浜","髙":"高","德":"徳","嶋":"島","澤":"沢","廣":"広","齋":"斉","齊":"斉","斎":"斉","冨":"富","國":"国","藏":"蔵","禮":"礼","縣":"県","惠":"恵","眞":"真"};
+const noKey=v=>String(v||"").replace(/\D/g,"").replace(/^0+/,"");
 const nameKey=n=>String(n||"").replace(/[\s　]/g,"").replace(/./g,c=>VARIANT[c]||c);
 const sameDay=(a,b)=>a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
 const attToday=()=>!!S.attAsOf&&sameDay(new Date(S.attAsOf),new Date());
 function parsePunch(t){const m=String(t||"").match(/\[([^\]\d]+)\d*\]\s*(\d{1,2}:\d{2})/);return m?{kind:m[1],time:m[2]}:null;}
-// 在席状態：null=本日の取り込みなし / {state:"in"|"out"|"off", label, note}
+// 在席状態：null=丸を出さない / {state:"in"|"out"|"off", label, note}
+// 社員ごとの出し方（employees.att_mode）：auto＝タイムログDXの打刻／none＝出さない／manual＝座席表で手で切り替え（その日だけ有効）
 function attOf(p){
-  if(!p||!attToday())return null;
+  if(!p||p.att_mode==="none")return null;
+  if(p.att_mode==="manual"){const r=S.presence[p.id],today=r&&r.day===ymd(new Date()),t=today?hm(new Date(r.updated_at)):"";
+    if(today&&r.present)return{state:"in",label:`在席（出社 ${t}）`,note:"",manual:true};
+    if(today)return{state:"out",label:`退社（${t}）`,note:"",manual:true};
+    return{state:"off",label:"未出社",note:"",manual:true};}
+  if(!attToday())return null;
   const r=S.att[p.id];
-  if(!r)return{state:"off",label:"不在（本日の打刻なし）",note:""};
+  if(!r)return null; // タイムログDXに載っていない人（役員など）は丸を出さない
   const pu=parsePunch(r.punch);
   if(r.status==="在席")return{state:"in",label:"在席"+(pu?`（${pu.kind} ${pu.time}）`:""),note:r.note};
   if(pu&&/退勤/.test(pu.kind))return{state:"out",label:`退勤（${pu.time}）`,note:r.note};
@@ -400,8 +410,8 @@ function renderLegend(){
   el.append(h("span",{class:"stat"},`${S.floor}：席 `,h("b",{text:seats.length}),"　配置 ",h("b",{text:used.length}),"　空席 ",h("b",{text:seats.length-used.length})));
   const hbs=[...new Set(used.map(s=>D.bySeat[s.id].honbu).filter(Boolean))];
   for(const b of hbs)el.append(h("span",{},h("span",{class:"dot",style:hbStyle(b)}),b));
-  if(attToday()){const ins=used.filter(st=>{const a=attOf(D.bySeat[st.id]);return a&&a.state==="in";}).length;
-    el.append(h("span",{class:"lg"},h("span",{class:"att in"}),`在席 ${ins}名`),h("span",{class:"lg"},h("span",{class:"att"}),`不在 ${used.length-ins}名`),h("span",{text:`（勤怠データ ${fmtTime(S.attAsOf)} 時点）`}));}
+  if(attToday()){const As=used.map(st=>attOf(D.bySeat[st.id])),ins=As.filter(a=>a&&a.state==="in").length,outs=As.filter(a=>a&&a.state!=="in").length;
+    el.append(h("span",{class:"lg"},h("span",{class:"att in"}),`在席 ${ins}名`),h("span",{class:"lg"},h("span",{class:"att"}),`不在 ${outs}名`),h("span",{text:`（勤怠データ ${fmtTime(S.attAsOf)} 時点）`}));}
   else if(S.attAsOf)el.append(h("span",{class:"stale",text:`在席情報は本日まだ取り込まれていません（前回 ${fmtTime(S.attAsOf)}）`}));
   if(S.schAsOf){const nowN=used.filter(st=>schNow(D.bySeat[st.id])).length;
     el.append(h("span",{class:"lg"},h("span",{class:"sch k-out",style:"position:static"},"予定"),`予定中 ${nowN}名（サイボウズ ${fmtTime(S.schAsOf)} 取り込み）`));}
@@ -490,7 +500,12 @@ function sheetDetail(pid){
       ...(mobiles.length?mobiles.map(m=>row("携帯",m,{tel:true})):[row("携帯","")]),
       p.phone_direct?row("直通",p.phone_direct,{tel:true}):null,row("メール",p.email),
       ...others.map(o=>{const OE=seatExt(o,p,D);return row("ほかの席",`${o.floor}・席 ${D.seatNo[o.id]}`,{nocopy:true,note:OE.phone&&OE.ext?"内線 "+OE.ext:""});}),
-      (()=>{const A=attOf(p);return A?row("在席",A.label,{nocopy:true,note:[A.note,`勤怠データ ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
+      (()=>{const A=attOf(p);return A?row("在席",A.label,{nocopy:true,note:A.manual?"座席表で切り替え":[A.note,`勤怠データ ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
+    p.att_mode==="manual"?(()=>{const A=attOf(p),on=A&&A.state==="in";
+      const set=v=>write(sb.rpc('seat_set_presence',{p_employee_id:p.id,p_present:v}),`${shortName(p.name)}さんを${v?"在席":"退社"}にしました`);
+      return h("div",{class:"actions"},
+        h("button",{type:"button",class:"btn"+(on?"":" primary"),disabled:on,onclick:()=>set(true)},"出社にする"),
+        h("button",{type:"button",class:"btn"+(on?" primary":""),disabled:!on,onclick:()=>set(false)},"退社にする"));})():null,
     (()=>{if(!S.schAsOf)return null;const evs=schToday(p),N=schNow(p);
       return h("div",{},h("div",{class:"lbl",text:"今日の予定（サイボウズ）"}),
         evs.length?h("div",{class:"today"},evs.map(e=>h("div",{class:"ev"+(e===N?" now":"")},h("span",{class:"t",text:evTimeText(e)}),
@@ -608,14 +623,15 @@ $("#csvFile").addEventListener("change",async e=>{
   const iName=col("氏名"),iNo=col("従業員番号"),iSt=col("状況"),iPu=col("打刻"),iNote=col("内容");
   if(iName<0||iSt<0){toast("取り込めないCSVです。勤怠の在席状況確認CSVか、サイボウズのスケジュールCSVを選んでください");return;}
   const D=derive(),seated=S.people.filter(p=>seatOf(p,D));
-  const byKey={},dup=new Set();
-  for(const p of seated){const k=nameKey(p.name);if(byKey[k])dup.add(k);byKey[k]=p;}
+  const byKey={},dup=new Set(),byNo={};
+  for(const p of seated){const k=nameKey(p.name);if(byKey[k])dup.add(k);byKey[k]=p;const n=noKey(p.emp_no);if(n)byNo[n]=p;}
   const matched=[],used=new Set();let other=0;
-  for(const r of rows){const k=nameKey(r[iName]);const p=!dup.has(k)&&byKey[k];
+  for(const r of rows){const k=nameKey(r[iName]),n=noKey(iNo>=0?r[iNo]:"");const p=(n&&byNo[n])||(!dup.has(k)&&byKey[k]);
+    if(p&&used.has(p.id))continue;
     if(!p){other++;continue;}
     used.add(p.id);
     matched.push({employee_id:p.id,emp_no:(iNo>=0?r[iNo]:"").trim(),status:(r[iSt]||"").trim(),punch:(iPu>=0?r[iPu]:"").trim(),note:(iNote>=0?r[iNote]:"").trim(),_name:p.name});}
-  IMPORT={file:file.name,total:rows.length,matched,other,missing:seated.filter(p=>!used.has(p.id)),dup:[...dup]};
+  IMPORT={file:file.name,total:rows.length,matched,other,missing:seated.filter(p=>!used.has(p.id)&&(p.att_mode||"auto")==="auto"),dup:[...dup]};
   openSheet("import",null);
 });
 function sheetImport(){
@@ -626,10 +642,10 @@ function sheetImport(){
       h("span",{text:"CSVの件数"}),h("b",{text:I.total}),
       h("span",{text:"座席表の社員と一致"}),h("b",{text:I.matched.length}),
       h("span",{text:"　うち 在席"}),h("b",{text:ins}),
-      h("span",{text:"座席表にいて、CSVにいない人（不在として表示）"}),h("b",{text:I.missing.length}),
+      h("span",{text:"座席表にいて、CSVにいない人（在席の丸は出さない）"}),h("b",{text:I.missing.length}),
       h("span",{text:"本社以外などで取り込まない行"}),h("b",{text:I.other})),
     I.missing.length?h("div",{},h("div",{class:"lbl",text:"CSVにいない人"}),h("div",{class:"imp-list",text:I.missing.map(p=>p.name).join("、")}),
-      h("p",{class:"hint",text:"休みの人のほか、勤怠システムと社員管理で氏名の表記が違う人もここに出ます。"})):null,
+      h("p",{class:"hint",text:"タイムログDXに登録のない人（役員など）のほか、勤怠コードが未登録で氏名の表記も違う人がここに出ます。"})):null,
     I.dup.length?h("p",{class:"hint",text:"同姓同名のため照合できない人がいます："+I.dup.join("、")}):null,
     h("div",{class:"actions"},h("button",{type:"button",class:"btn primary",disabled:!I.matched.length,onclick:async()=>{
       const rows=I.matched.map(({_name,...r})=>r);closeSheet();IMPORT=null;
