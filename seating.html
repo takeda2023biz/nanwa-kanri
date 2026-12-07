@@ -412,7 +412,7 @@ function renderLegend(){
   const hbs=[...new Set(used.map(s=>D.bySeat[s.id].honbu).filter(Boolean))];
   for(const b of hbs)el.append(h("span",{},h("span",{class:"dot",style:hbStyle(b)}),b));
   if(attToday()){const As=used.map(st=>attOf(D.bySeat[st.id])),ins=As.filter(a=>a&&a.state==="in").length,outs=As.filter(a=>a&&a.state!=="in").length;
-    el.append(h("span",{class:"lg"},h("span",{class:"att in"}),`在席 ${ins}名`),h("span",{class:"lg"},h("span",{class:"att"}),`不在 ${outs}名`),h("span",{text:`（勤怠データ ${fmtTime(S.attAsOf)} 時点）`}));}
+    el.append(h("span",{class:"lg"},h("span",{class:"att in"}),`在席 ${ins}名`),h("span",{class:"lg"},h("span",{class:"att"}),`不在 ${outs}名`),h("span",{text:`（タイムログDX ${fmtTime(S.attAsOf)} 時点）`}));}
   else if(S.attAsOf)el.append(h("span",{class:"stale",text:`在席情報は本日まだ取り込まれていません（前回 ${fmtTime(S.attAsOf)}）`}));
   if(S.schAsOf){const nowN=used.filter(st=>schNow(D.bySeat[st.id])).length;
     el.append(h("span",{class:"lg"},h("span",{class:"sch k-out",style:"position:static"},"予定"),`予定中 ${nowN}名（サイボウズ ${fmtTime(S.schAsOf)} 取り込み）`));}
@@ -497,21 +497,21 @@ function sheetDetail(pid){
   return[h("div",{},p.yomi?h("div",{class:"kana",text:p.yomi}):null,h("h2",{text:dispName(p.name)}),
       h("div",{},p.honbu?h("span",{class:"chip"+(p.honbu==="エネルギー事業本部"?" light":""),style:hbStyle(p.honbu),text:p.honbu}):null,
         (p.dept||p.role)?h("span",{class:"dept",text:[p.dept,p.role].filter(Boolean).join("・")}):null)),
-    h("dl",{class:"rows"},row("内線",E.ext,{mono:true,note:E.shared?"":(E.phone&&E.phone.label?E.phone.label:"")}),
-      ...(mobiles.length?mobiles.map(m=>row("携帯",m,{tel:true})):[row("携帯","")]),
-      p.phone_direct?row("直通",p.phone_direct,{tel:true}):null,row("メール",p.email),
+    h("dl",{class:"rows"},row("内線",E.ext,{mono:true,nocopy:true,note:E.shared?"":(E.phone&&E.phone.label?E.phone.label:"")}),
+      ...(mobiles.length?mobiles.map(m=>row("携帯",m,{tel:true,nocopy:true})):[row("携帯","")]),
+      p.phone_direct?row("直通",p.phone_direct,{tel:true,nocopy:true}):null,row("メール",p.email),
       ...others.map(o=>{const OE=seatExt(o,p,D);return row("ほかの席",`${o.floor}・席 ${D.seatNo[o.id]}`,{nocopy:true,note:OE.phone&&OE.ext?"内線 "+OE.ext:""});}),
-      (()=>{const A=attOf(p);return A?row("在席",A.label,{nocopy:true,note:A.manual?"座席表で切り替え":[A.note,`勤怠データ ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
+      (()=>{const A=attOf(p);return A?row("在席",A.label,{nocopy:true,note:A.manual?"座席表で切り替え":[A.note,`タイムログDX ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
     p.att_mode==="manual"?(()=>{const A=attOf(p),on=A&&A.state==="in";
       const set=v=>write(sb.rpc('seat_set_presence',{p_employee_id:p.id,p_present:v}),`${shortName(p.name)}さんを${v?"在席":"退社"}にしました`);
       return h("div",{class:"actions"},
         h("button",{type:"button",class:"btn"+(on?"":" primary"),disabled:on,onclick:()=>set(true)},"出社にする"),
         h("button",{type:"button",class:"btn"+(on?" primary":""),disabled:!on,onclick:()=>set(false)},"退社にする"));})():null,
     (()=>{if(!S.schAsOf)return null;const evs=schToday(p),N=schNow(p);
-      return h("div",{},h("div",{class:"lbl",text:"今日の予定（サイボウズ）"}),
+      return h("div",{},h("div",{class:"lbl",text:"今日の予定"}),
         evs.length?h("div",{class:"today"},evs.map(e=>h("div",{class:"ev"+(e===N?" now":"")},h("span",{class:"t",text:evTimeText(e)}),
           h("span",{},h("span",{class:"k",text:e.kind||"予定"}),e.title||"")))):h("p",{class:"hint",text:"今日の予定はありません"}),
-        h("p",{class:"hint",text:`${fmtTime(S.schAsOf)} に取り込んだ内容です`}));})()];
+        h("p",{class:"hint",text:`サイボウズ ${fmtTime(S.schAsOf)} 時点`}));})()];
 }
 function sheetSeat(id){
   const D=derive(),s=D.seatById[id];if(!s)return[h("p",{class:"muted",text:"この席は削除されました。"})];
