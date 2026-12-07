@@ -452,8 +452,11 @@ function renderLegend(){
 // 会議室の一覧：上に今の状態（カード）、下に今日の予約（タイムライン）。サイボウズの施設名がある部屋だけ
 const RTL_START=8,RTL_END=19;
 function renderRooms(){
+  // 並び順は武田さん指定（12/07）。打合せスペースは一覧に出さない。ほかの部屋は最後にフロア順
+  const ORDER=[/会議室\s*[1１]/,/会議室\s*[2２]/,/会議室\s*[3３]/,/^応接室/,/大会議室/,/役員応接室/];
+  const rank=a=>{const k=ORDER.findIndex(r=>r.test(a.label||"")||r.test(a.facility||""));return k<0?99:k;};
   const fo=f=>FLOORS.indexOf(f);
-  const rooms=S.areas.filter(a=>a.facility).sort((a,b)=>fo(a.floor)-fo(b.floor)||a.y-b.y||a.x-b.x);
+  const rooms=S.areas.filter(a=>a.facility&&!/打合せスペース/.test((a.label||"")+(a.facility||""))).sort((a,b)=>rank(a)-rank(b)||fo(a.floor)-fo(b.floor)||a.y-b.y||a.x-b.x);
   const now=new Date(),cards=$("#roomCards"),tl=$("#roomTl");cards.replaceChildren();tl.replaceChildren();
   $("#roomStamp").textContent=S.roomAsOf?`サイボウズ ${fmtTime(S.roomAsOf)} 時点`:"予約情報はまだ取り込まれていません";
   if(!rooms.length){cards.append(h("p",{class:"muted",text:"会議室が登録されていません。"}));tl.hidden=true;return;}
