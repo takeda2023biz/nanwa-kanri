@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>座席表 | 管理本部 統合管理システム</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDGothic:wght@400;700&family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 /* 配色・書体は管理システム（index.html / phonebook.html）に合わせています */
@@ -199,6 +201,73 @@ button,input,select,textarea{font:inherit;color:inherit}
 .extcol .empty{padding:16px;color:#999;font-size:13px}
 @media print{.topbar,.bar,.toolbar,.legend,#sheet,#toast,.ext-head button{display:none!important}.app{padding:0;max-width:none}body{background:#fff}.extcol{break-inside:avoid;border-color:#999}.extcol h3{background:#fff;color:#000;border-bottom:2px solid #000}}
 @media (prefers-reduced-motion:reduce){.seat.hl,.seat.ph-pulse{animation:none;box-shadow:0 0 0 4px var(--hl)}}
+/* ---------- 見た目（2026-12-07 武田さん決定：案1 クリーン＋床だけベージュ、BIZ UDPゴシック） ---------- */
+:root{
+  --bg:#f6f6f4; --paper:#f7f3ea; --grid:#ebe4d4; --wall:#545a66; --fg:#1f2328; --muted:#6b6f76; --line:#e4e3de;
+  --font:'BIZ UDPGothic','Hiragino Kaku Gothic ProN','Hiragino Sans','Yu Gothic','Meiryo',sans-serif;
+  --mono:'BIZ UDGothic','BIZ UDPGothic',ui-monospace,Consolas,monospace; --r:8px;
+  --shadow-sm:0 1px 2px rgb(0 0 0 / .05); --shadow-md:0 4px 14px rgb(0 0 0 / .08);
+}
+body{letter-spacing:.01em}
+.topbar{box-shadow:var(--shadow-sm);border-bottom-color:#ecebe6}
+.topbar-title{font-weight:700;font-size:17px}
+.btn{border-color:#dcdad3;transition:background .15s,border-color .15s}
+.btn:hover{background:#f3f2ee;border-color:#cfcdc5}
+.btn.primary:hover{background:#243b70}
+.floors{background:#ecebe6;border-radius:10px;padding:3px;gap:2px}
+.floors button{border:0;background:transparent;border-radius:8px;padding:5px 16px;transition:background .15s,color .15s}
+.floors button:hover{background:rgb(255 255 255 / .6)}
+.floors button[aria-pressed="true"]{background:#fff;color:var(--accent);box-shadow:var(--shadow-sm)}
+.floors button[aria-pressed="true"] .ct{color:var(--muted)}
+.search input{border-color:#dcdad3;border-radius:8px;padding:8px 12px}
+.search input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgb(26 45 90 / .12)}
+#results{border-radius:10px;box-shadow:var(--shadow-md)}
+.plan{border:3px solid var(--wall);border-radius:10px}
+.area{border:1.5px dashed #cfc6b2;background:rgb(255 255 255 / .35);border-radius:6px}
+.alabel{color:#8a8170}
+.area.room{border:1px solid #c9d3e6;background:#fff;border-radius:8px;box-shadow:var(--shadow-sm)}
+.area.room .rst .now{background:#fbe3df;color:#a1302a}
+.area.room .rst .free{background:#e2f3e8;color:#1e6b3f}
+.area.room.busy{background:#fffaf9;border-color:#e3a99f}
+.seat{background:#fff;border:1px solid var(--line);border-left:4px solid var(--dc);border-radius:0 8px 8px 0;box-shadow:var(--shadow-sm);transition:box-shadow .15s,border-color .15s}
+.seat:hover{box-shadow:var(--shadow-md);border-color:#d5d3cc;border-left-color:var(--dc)}
+.seat.r90{border-left:1px solid var(--line);border-top:4px solid var(--dc);border-radius:0 0 8px 8px}
+.seat.r90:hover{border-left-color:#d5d3cc;border-top-color:var(--dc)}
+.seat{padding:6px 6px 6px 7px}
+.seat .nm{color:var(--fg);font-size:13px;letter-spacing:0;padding-right:9px}
+.seat.r90{padding:8px 4px}
+.seat.r90 .nm{font-size:12.5px;padding-right:0}
+.seat .ext{color:var(--muted);font-size:11.5px}
+.seat.absent{background:#fafaf8}
+.seat.absent .nm{color:#8a8d93}
+.seat.absent .ext{color:#a0a3a8}
+.seat.empty{background:rgb(255 255 255 / .4);border:1px dashed #d8d0bd;box-shadow:none}
+.seat.empty .nm{color:#a39b88}
+.seat.sel,.area.sel{outline:2px solid var(--accent);outline-offset:2px}
+.att{width:8px;height:8px;right:7px;top:7px}
+.att.in{background:#1f9d55;box-shadow:0 0 0 2px #fff}
+.sch{border-radius:9px;line-height:16px;padding:0 6px;font-size:10.5px}
+.sch.k-out{background:#fdf0e1;color:#9a5410}
+.sch.k-mtg{background:#e3ecfa;color:#1d4f91}
+.sch.k-off{background:#fbe5e3;color:#a1302a}
+.sch.k-etc{background:#eeeaf8;color:#5b4b94}
+.sheet{border-radius:14px;border-color:#ecebe6;box-shadow:0 16px 48px rgb(0 0 0 / .16)}
+.sheet h2{font-size:24px;letter-spacing:.02em}
+.row{padding:11px 0}
+.today .ev.now{background:#fff8ec;border-radius:6px}
+.toast{border-radius:10px;background:#1f2328}
+.rcard{border-radius:12px;box-shadow:var(--shadow-sm);transition:box-shadow .15s}
+.rcard:hover{box-shadow:var(--shadow-md);border-color:#d5d3cc}
+.rcard .st{background:#e2f3e8;color:#1e6b3f;border-radius:9px;padding:1px 10px}
+.rcard.busy{background:#fffaf9;border-color:#e3a99f}
+.rcard.busy .st{background:#fbe3df;color:#a1302a}
+.rtl{border-radius:12px;box-shadow:var(--shadow-sm)}
+.rtl-lane{background:#f7f3ea}
+.rtl-grid{background:#ebe4d4}
+.rtl-bar{border-radius:6px}
+.extcol{border-radius:12px;box-shadow:var(--shadow-sm)}
+.extcol h3{background:var(--accent)}
+.login{border-radius:14px;box-shadow:var(--shadow-md)}
 </style>
 </head>
 <body>
