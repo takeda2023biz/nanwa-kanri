@@ -282,6 +282,21 @@ body{letter-spacing:.01em}
 .seat.empty{background:transparent;border:1px dashed #bfb59e;box-shadow:none}
 .seat.empty .nm{color:#8f8672}
 .area.room{border-color:#b7c4dc}
+/* 12/08 15:05 武田さん：床をもう少し薄く、席の左端の部署の色を強める（帯 4px→6px、色を少し濃く） */
+:root{--paper:#f5f3ee}
+.area{border-color:#cdc4b0;background:rgb(255 255 255 / .35)}
+.seat{border-left:6px solid color-mix(in srgb,var(--dc) 88%,#000);padding-left:6px}
+.seat:hover{border-left-color:color-mix(in srgb,var(--dc) 88%,#000)}
+.seat.absent{border-left-color:color-mix(in srgb,var(--dc) 88%,#000)}
+.seat.r90{border-left:1px solid color-mix(in srgb,var(--dc) 38%,#fff);border-top:6px solid color-mix(in srgb,var(--dc) 88%,#000);padding-left:4px}
+.seat.r90.absent{border-left-color:#d9d6ce}
+.seat.r90:hover{border-top-color:color-mix(in srgb,var(--dc) 88%,#000)}
+/* 12/08 15:06 武田さん：不在（グレー）の席は白寄り＋輪郭を濃く、氏名は在席の席と同じ濃さ。空席の点線を濃く（#9C9A92） */
+.seat.absent{background:#fdfdfb;border-color:#b9b6ad;border-left-color:color-mix(in srgb,var(--dc) 88%,#000)}
+.seat.r90.absent{border-left-color:#b9b6ad;border-top-color:color-mix(in srgb,var(--dc) 88%,#000)}
+.seat.absent .nm{color:var(--fg)}
+.seat.absent .ext{color:var(--muted)}
+.seat.empty{border:1px dashed #9C9A92}
 </style>
 </head>
 <body>
