@@ -306,6 +306,15 @@ body{letter-spacing:.01em}
 .rtl-bar.past{opacity:1;background:#edf1f7;border-color:#c3cfe2;color:#3b4a63;font-weight:400}
 .rtl-bar.now{background:#fbe3df;border-color:#d9897f;color:#7a2318}
 .rtl-bar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* 12/08 16:02 本部ごとの席の色の指定（HB_SEAT。今は管理本部だけ：地 #EEE7FA・帯 #6D469B・氏名 #1F2937） */
+.seat{background:var(--dbg,color-mix(in srgb,var(--dc) 10%,#fff));border-left-color:var(--dbar,color-mix(in srgb,var(--dc) 88%,#000))}
+.seat:hover,.seat.absent{border-left-color:var(--dbar,color-mix(in srgb,var(--dc) 88%,#000))}
+.seat.r90{border-left-color:color-mix(in srgb,var(--dc) 38%,#fff);border-top-color:var(--dbar,color-mix(in srgb,var(--dc) 88%,#000))}
+.seat.r90:hover,.seat.r90.absent{border-top-color:var(--dbar,color-mix(in srgb,var(--dc) 88%,#000))}
+.seat.r90.absent{border-left-color:#b9b6ad}
+.seat .nm,.seat.absent .nm{color:var(--dfg,var(--fg))}
+.seat.absent{background:#fdfdfb}
+.seat.empty{background:transparent;border-left:1px dashed #9C9A92}
 </style>
 </head>
 <body>
@@ -371,7 +380,7 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 
 const FLOORS=["2F","3F","4F"], W=1200, H=944, SW=104, SH=56, GRID=8;
 // 事業本部の色（電話番号帳のバッジと同じ）
-const HB_COLOR={'管理本部':'#1a2d5a','エネルギー事業本部':'#d4a900','環境衛生事業本部':'#1a6fc4','衛生管理部':'#d94040','建設事業本部':'#2e7d32','建設資材事業本部':'#0097a7'};
+const HB_COLOR={'管理本部':'#6D469B','エネルギー事業本部':'#d4a900','環境衛生事業本部':'#1a6fc4','衛生管理部':'#d94040','建設事業本部':'#2e7d32','建設資材事業本部':'#0097a7'};
 const S={seats:[],areas:[],phones:[],people:[],loaded:false,floor:"2F",edit:false,canEdit:false,sheet:null,hl:null,hlPhone:null,view:"plan",att:{},attAsOf:null,sch:{},schAsOf:null,rooms:{},roomAsOf:null};
 let scale=1,drag=null,pendingRender=false,suppressClick=false;
 const $=s=>document.querySelector(s);
@@ -432,6 +441,8 @@ function seatExt(st,p,D){
 }
 const personExt=(p,D)=>seatExt(seatOf(p,D),p,D);
 const phoneUsers=(ph,D)=>(D.seatsByPhone[ph.id]||[]).map(st=>D.bySeat[st.id]).filter(Boolean);
+// 部署が事業本部と同じ名前（役員など）のときは部署を出さない（12/08 武田さん）
+const deptOf=p=>p.dept&&p.dept.trim()!==(p.honbu||"").trim()?p.dept:"";
 const dispName=n=>String(n||"").trim().replace(/[\s　]+/g," ");
 const shortName=n=>String(n||"").split(/[\s　]/)[0];
 /* ---------- 在席 ---------- */
@@ -446,16 +457,19 @@ function parsePunch(t){const m=String(t||"").match(/\[([^\]\d]+)\d*\]\s*(\d{1,2}
 function attOf(p){
   if(!p||p.att_mode==="none")return null;
   if(p.att_mode==="manual"){const r=S.presence[p.id],today=r&&r.day===ymd(new Date()),t=today?hm(new Date(r.updated_at)):"";
-    if(today&&r.present)return{state:"in",label:`在席（出社 ${t}）`,note:"",manual:true};
-    if(today)return{state:"out",label:`退社（${t}）`,note:"",manual:true};
+    if(today&&r.present)return{state:"in",label:`出社 ${t}（座席表で入力）`,note:"",manual:true};
+    if(today)return{state:"out",label:`退社 ${t}（座席表で入力）`,note:"",manual:true};
     return{state:"off",label:"未出社",note:"",manual:true};}
   if(!attToday())return null;
   const r=S.att[p.id];
   if(!r)return null; // タイムログDXに載っていない人（役員など）は丸を出さない
   const pu=parsePunch(r.punch);
-  if(r.status==="在席")return{state:"in",label:"在席"+(pu?`（${pu.kind} ${pu.time}）`:""),note:r.note};
-  if(pu&&/退勤/.test(pu.kind))return{state:"out",label:`退勤（${pu.time}）`,note:r.note};
-  return{state:"off",label:"不在"+(pu?`（${pu.kind} ${pu.time}）`:""),note:r.note};
+  // 表示は「打刻状況」（12/08 武田さん）：出勤 08:22／退勤 17:35／打刻なし。打刻がなくても現場・出張などで働いていることがあるので「不在」とは出さない
+  if(r.status==="在席")return{state:"in",label:pu?`${pu.kind} ${pu.time}`:"出勤",note:r.note};
+  if(pu&&/退勤/.test(pu.kind))return{state:"out",label:`退勤 ${pu.time}`,note:r.note};
+  if(pu)return{state:"off",label:`${pu.kind} ${pu.time}`,note:r.note};
+  const plan=schToday(p).find(e=>/k-out|k-off/.test(kindClass(e.kind||"")));
+  return{state:"off",label:"打刻なし"+(plan?`（今日の予定：${plan.kind}）`:""),note:r.note};
 }
 /* ---------- 予定（サイボウズ） ---------- */
 const ymd=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
@@ -493,7 +507,9 @@ const capOf=f=>{const m=String(f||"").match(/（(\d+)名）/);return m?m[1]+"名
 const hm=d=>`${d.getHours()}:${String(d.getMinutes()).padStart(2,"0")}`;
 function evTimeText(e){const{st,en,allDay,half}=evSpan(e);if(half)return half==="am"?"午前（〜12:00）":"午後（13:00〜）";if(allDay)return"終日";return hm(st)+(e.end_time?"-"+hm(en):"〜");}
 const fmtTime=iso=>{const d=new Date(iso);return`${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`;};
-const hbStyle=hb=>`--dc:${HB_COLOR[hb]||'#888'}`;
+// 席の色を本部ごとに指定するとき（地・左端の帯・氏名）。指定のない本部は --dc から自動で作る
+const HB_SEAT={'管理本部':{bg:'#EEE7FA',bar:'#6D469B',fg:'#1F2937'}}; // 12/08 武田さん指定
+const hbStyle=hb=>{const c=HB_SEAT[hb];return`--dc:${HB_COLOR[hb]||'#888'}`+(c?`;--dbg:${c.bg};--dbar:${c.bar};--dfg:${c.fg}`:"");};
 // 1人が複数の席を持つことがある（社長の各フロアの作業席など）。seat_id はいつもの席、seat_ids は兼務席も含めたすべて
 const seatIdsOf=p=>Array.isArray(p.seat_ids)&&p.seat_ids.length?p.seat_ids:(p.seat_id?[p.seat_id]:[]);
 const seatOf=(p,D)=>p.seat_id?D.seatById[p.seat_id]||null:null;
@@ -546,14 +562,10 @@ function renderPlan(){
 function renderLegend(){
   const D=derive(),el=$("#legend");el.replaceChildren();if(!S.loaded)return;
   const seats=S.seats.filter(s=>s.floor===S.floor),used=seats.filter(s=>D.bySeat[s.id]);
-  el.append(h("span",{class:"stat"},`${S.floor}：席 `,h("b",{text:seats.length}),"　配置 ",h("b",{text:used.length}),"　空席 ",h("b",{text:seats.length-used.length})));
+  // 12/08 武田さん：席数・在席数・予定中の人数のサマリは出さない
   const hbs=[...new Set(used.map(s=>D.bySeat[s.id].honbu).filter(Boolean))];
   for(const b of hbs)el.append(h("span",{},h("span",{class:"dot",style:hbStyle(b)}),b));
-  if(attToday()){const As=used.map(st=>attOf(D.bySeat[st.id])),ins=As.filter(a=>a&&a.state==="in").length,outs=As.filter(a=>a&&a.state!=="in").length;
-    el.append(h("span",{class:"lg"},h("span",{class:"att in"}),`在席 ${ins}名`),h("span",{class:"lg"},h("span",{class:"att"}),`不在 ${outs}名`),h("span",{text:`（タイムログDX ${fmtTime(S.attAsOf)} 時点）`}));}
-  else if(S.attAsOf)el.append(h("span",{class:"stale",text:`在席情報は本日まだ取り込まれていません（前回 ${fmtTime(S.attAsOf)}）`}));
-  if(S.schAsOf){const nowN=used.filter(st=>schNow(D.bySeat[st.id])).length;
-    el.append(h("span",{class:"lg"},h("span",{class:"sch k-out",style:"position:static"},"予定"),`予定中 ${nowN}名（サイボウズ ${fmtTime(S.schAsOf)} 取り込み）`));}
+  if(!attToday()&&S.attAsOf)el.append(h("span",{class:"stale",text:`打刻情報は本日まだ取り込まれていません（前回 ${fmtTime(S.attAsOf)}）`}));
   if(S.phones.some(x=>x.floor===S.floor&&x.on_map))el.append(h("span",{text:"☎ は共用電話（クリックで使う人を表示）"}));
 }
 // 会議室の一覧：上に今の状態（カード）、下に今日の予約（タイムライン）。サイボウズの施設名がある部屋だけ
@@ -668,12 +680,12 @@ function sheetDetail(pid){
   const mobiles=(p.mobile||"").split(" / ").filter(Boolean);
   return[h("div",{},p.yomi?h("div",{class:"kana",text:p.yomi}):null,h("h2",{text:dispName(p.name)}),
       h("div",{},p.honbu?h("span",{class:"chip"+(p.honbu==="エネルギー事業本部"?" light":""),style:hbStyle(p.honbu),text:p.honbu}):null,
-        (p.dept||p.role)?h("span",{class:"dept",text:[p.dept,p.role].filter(Boolean).join("・")}):null)),
+        (deptOf(p)||p.role)?h("span",{class:"dept",text:[deptOf(p),p.role].filter(Boolean).join("・")}):null)),
     h("dl",{class:"rows"},row("内線",E.ext,{mono:true,nocopy:true,note:E.shared?"":(E.phone&&E.phone.label?E.phone.label:"")}),
       ...(mobiles.length?mobiles.map(m=>row("携帯",m,{tel:true,nocopy:true})):[row("携帯","")]),
       p.phone_direct?row("直通",p.phone_direct,{tel:true,nocopy:true}):null,row("メール",p.email),
       ...others.map(o=>{const OE=seatExt(o,p,D);return row("ほかの席",`${o.floor}・席 ${D.seatNo[o.id]}`,{nocopy:true,note:OE.phone&&OE.ext?"内線 "+OE.ext:""});}),
-      (()=>{const A=attOf(p);return A?row("在席",A.label,{nocopy:true,note:A.manual?"座席表で切り替え":[A.note,`タイムログDX ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
+      (()=>{const A=attOf(p);return A?row("打刻状況",A.label,{nocopy:true,note:A.manual?"":[A.note,`タイムログDX ${fmtTime(S.attAsOf)} 時点`].filter(Boolean).join("　")}):null;})()),
     p.att_mode==="manual"?(()=>{const A=attOf(p),on=A&&A.state==="in";
       const set=v=>write(sb.rpc('seat_set_presence',{p_employee_id:p.id,p_present:v}),`${shortName(p.name)}さんを${v?"在席":"退社"}にしました`);
       return h("div",{class:"actions"},
@@ -938,7 +950,7 @@ function search(){
       h("span",{class:"sub",text:`${ph.floor}・${us.length?us.length+"名で共用":"代表・その他"}`}))));}
   for(const p of hits){const s=seatOf(p,D),E=personExt(p,D);
     res.append(h("li",{},h("button",{type:"button",onclick:()=>jump(p.id)},h("span",{text:p.name}),h("span",{class:"mono",text:E.ext?"内線 "+E.ext:""}),
-      h("span",{class:"sub",text:`${p.honbu||""}${p.dept?" / "+p.dept:""}・${s?[...new Set(seatsOf(p,D).map(x=>x.floor))].join("・"):"座席未登録"}`}))));}
+      h("span",{class:"sub",text:`${p.honbu||""}${deptOf(p)?" / "+deptOf(p):""}・${s?[...new Set(seatsOf(p,D).map(x=>x.floor))].join("・"):"座席未登録"}`}))));}
   res.hidden=false;
 }
 function toPlan(){if(S.view!=="plan")setView("plan");}
