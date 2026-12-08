@@ -297,6 +297,15 @@ body{letter-spacing:.01em}
 .seat.absent .nm{color:var(--fg)}
 .seat.absent .ext{color:var(--muted)}
 .seat.empty{border:1px dashed #9C9A92}
+/* 12/08 15:36 会議室画面の見直し（武田さん）：現在時刻の線にラベル、予約の帯を読みやすく、時刻と部屋名を少し大きく */
+.rtl-hours{height:22px;font-size:12px}
+.rtl-hours span{top:2px}
+.rtl-hours .rtl-nowlbl{top:0;z-index:2;background:#c0392b;color:#fff;font-size:11px;font-weight:700;line-height:18px;padding:0 6px;border-radius:9px;white-space:nowrap}
+.rtl-row .lb{font-size:13px}
+.rtl-bar{background:#DBEAFE;border:1px solid #93B4E8;color:#1E3A5F;font-size:12px;font-weight:700}
+.rtl-bar.past{opacity:1;background:#edf1f7;border-color:#c3cfe2;color:#3b4a63;font-weight:400}
+.rtl-bar.now{background:#fbe3df;border-color:#d9897f;color:#7a2318}
+.rtl-bar:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 </style>
 </head>
 <body>
@@ -556,7 +565,7 @@ function renderRooms(){
   const fo=f=>FLOORS.indexOf(f);
   const rooms=S.areas.filter(a=>a.facility&&!/打合せスペース/.test((a.label||"")+(a.facility||""))).sort((a,b)=>rank(a)-rank(b)||fo(a.floor)-fo(b.floor)||a.y-b.y||a.x-b.x);
   const now=new Date(),cards=$("#roomCards"),tl=$("#roomTl");cards.replaceChildren();tl.replaceChildren();
-  $("#roomStamp").textContent=S.roomAsOf?`サイボウズ ${fmtTime(S.roomAsOf)} 時点`:"予約情報はまだ取り込まれていません";
+  $("#roomStamp").textContent=S.roomAsOf?`予約データ取得 ${fmtTime(S.roomAsOf)}（サイボウズ）`:"予約情報はまだ取り込まれていません";
   if(!rooms.length){cards.append(h("p",{class:"muted",text:"会議室が登録されていません。"}));tl.hidden=true;return;}
   tl.hidden=false;
   const name=a=>a.label||a.facility;
@@ -564,17 +573,20 @@ function renderRooms(){
     cards.append(h("button",{type:"button",class:"rcard"+(R.cur?" busy":""),onclick:()=>openSheet("room",a.id)},
       h("div",{class:"fl",text:a.floor}),
       h("div",{class:"nm"},name(a),cap?h("span",{class:"cap",text:cap}):null),
-      h("span",{class:"st",text:R.cur?`使用中 〜${hm(evSpan(R.cur).en)}`:"空き"}),
-      h("div",{class:"sub",text:R.cur?(R.cur.title||R.cur.kind||""):(R.next?`次 ${hm(evSpan(R.next).st)}〜 ${R.next.title||R.next.kind||""}`:(!S.roomAsOf?"予約情報なし":R.evs.length?"この後の予約なし":"本日の予約なし"))})));}
+      h("span",{class:"st",text:R.cur?`使用中 〜${hm(evSpan(R.cur).en)}`:(R.next?`空き・${hm(evSpan(R.next).st)}まで`:"空き")}),
+      h("div",{class:"sub",text:R.cur?(R.cur.title||R.cur.kind||""):(R.next?`次：${R.next.title||R.next.kind||"予約"}`:(!S.roomAsOf?"予約情報なし":R.evs.length?"この後の予約なし":"本日の予約なし"))})));}
   const day0=new Date(now.getFullYear(),now.getMonth(),now.getDate()),t0=new Date(day0.getTime()+RTL_START*3600e3),t1=new Date(day0.getTime()+RTL_END*3600e3);
   const pct=d=>Math.max(0,Math.min(100,(d-t0)/(t1-t0)*100));
   const hours=h("div",{class:"rtl-hours"});
-  for(let i=RTL_START;i<=RTL_END;i+=1)if((i-RTL_START)%2===0)hours.append(h("span",{style:`left:${(i-RTL_START)/(RTL_END-RTL_START)*100}%`,text:i+":00"}));
+  const nowIn=now>=t0&&now<t1,nowPct=pct(now);
+  // 時刻の目盛り（2時間ごと）。「現在」のラベルと重なる目盛りは出さない
+  for(let i=RTL_START;i<=RTL_END;i+=1){const x=(i-RTL_START)/(RTL_END-RTL_START)*100;if((i-RTL_START)%2===0&&!(nowIn&&Math.abs(x-nowPct)<7))hours.append(h("span",{style:`left:${x}%`,text:i+":00"}));}
+  if(nowIn)hours.append(h("span",{class:"rtl-nowlbl",style:`left:${pct(now)}%`,text:`現在 ${hm(now)}`}));
   tl.append(h("div",{class:"rtl-row"},h("div"),hours));
   for(const a of rooms){const lane=h("div",{class:"rtl-lane"});
     for(let i=RTL_START+1;i<RTL_END;i++)lane.append(h("div",{class:"rtl-grid",style:`left:${(i-RTL_START)/(RTL_END-RTL_START)*100}%`}));
     for(const e of roomDay(a.facility,now)){const{st,en}=evSpan(e);if(en<=t0||st>=t1)continue;const l=pct(st),w=Math.max(pct(en)-l,1.5);
-      lane.append(h("button",{type:"button",class:"rtl-bar"+(st<=now&&now<en?" now":en<=now?" past":""),style:`left:${l}%;width:${w}%`,title:`${evTimeText(e)} ${e.title||e.kind||""}`,onclick:()=>openSheet("room",a.id)},e.title||e.kind||"予約"));}
+      lane.append(h("button",{type:"button",class:"rtl-bar"+(st<=now&&now<en?" now":en<=now?" past":""),style:`left:${l}%;width:${w}%`,title:`${evTimeText(e)} ${e.title||e.kind||""}`,"aria-label":`${name(a)} ${evTimeText(e)} ${e.title||e.kind||"予約"}`,onclick:()=>openSheet("room",a.id)},`${e.start_time?hm(st)+" ":""}${e.title||e.kind||"予約"}`));}
     if(now>=t0&&now<t1)lane.append(h("div",{class:"rtl-now",style:`left:${pct(now)}%`}));
     tl.append(h("div",{class:"rtl-row"},h("div",{class:"lb",title:a.facility},h("small",{text:a.floor}),name(a)),lane));}
 }
