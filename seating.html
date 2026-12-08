@@ -268,6 +268,20 @@ body{letter-spacing:.01em}
 .extcol{border-radius:12px;box-shadow:var(--shadow-sm)}
 .extcol h3{background:var(--accent)}
 .login{border-radius:14px;box-shadow:var(--shadow-md)}
+/* 12/08 色の見直し（武田さん「背景と座席の色が見づらい」）：床を少し濃い灰ベージュに、席は本部の色を薄く塗る。不在は灰色、空席は点線のみ */
+:root{--paper:#ebe8e0}
+.area{border:1.5px dashed #c4baa4;background:rgb(255 255 255 / .22)}
+.alabel{color:#7a705c}
+.seat{background:color-mix(in srgb,var(--dc) 10%,#fff);border:1px solid color-mix(in srgb,var(--dc) 38%,#fff);border-left:4px solid var(--dc);box-shadow:0 1px 3px rgb(0 0 0 / .10)}
+.seat.r90{border:1px solid color-mix(in srgb,var(--dc) 38%,#fff);border-top:4px solid var(--dc)}
+.seat:hover{border-color:color-mix(in srgb,var(--dc) 60%,#fff);border-left-color:var(--dc);box-shadow:0 4px 14px rgb(0 0 0 / .12)}
+.seat.r90:hover{border-top-color:var(--dc)}
+.seat.absent{background:#f5f4f1;border-color:#d9d6ce;border-left-color:var(--dc)}
+.seat.r90.absent{border-left-color:#d9d6ce;border-top-color:var(--dc)}
+.seat.absent .nm{color:#7e8187}
+.seat.empty{background:transparent;border:1px dashed #bfb59e;box-shadow:none}
+.seat.empty .nm{color:#8f8672}
+.area.room{border-color:#b7c4dc}
 </style>
 </head>
 <body>
