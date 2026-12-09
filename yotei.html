@@ -71,6 +71,8 @@ button,select,input{font-family:inherit;color:inherit;}
 .koma-h .clear{margin-left:auto;font-size:12px;color:#888;background:none;border:none;text-decoration:underline;cursor:pointer;padding:4px;}
 .seg{display:grid;grid-template-columns:repeat(var(--n,4),1fr);gap:4px;margin-bottom:8px;}
 .seg button{height:40px;border:1px solid #d8d7d0;background:#fff;border-radius:8px;font-size:13px;cursor:pointer;padding:0;}
+.seg button{white-space:nowrap;overflow:hidden;}
+.seg.many button{font-size:12px;letter-spacing:-.03em;}
 .seg button.on{background:#1a1a1a;color:#fff;border-color:#1a1a1a;font-weight:700;}
 .fld{display:block;margin-bottom:8px;}
 .fld span{display:block;font-size:11px;color:#777;margin-bottom:3px;}
@@ -196,8 +198,19 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'ke
 const PERIODS = ['午前', '午後'];
 // 区分（2026-10-20「その他」は廃止。計上先が決まらないため。研修・出張等は「本社」＋メモ）
 const ENTRY_TYPES = ['現場', '本社', '休み', '有給'];
-// 廃止した区分が保存済みの場合も表示できるようにする
-function typesFor(r){ return !r.entry_type || ENTRY_TYPES.includes(r.entry_type) ? ENTRY_TYPES : [...ENTRY_TYPES, r.entry_type]; }
+// 担当者ごとの追加区分（2026-12-09 武田さん要望）。氏名の先頭で判定
+//   「福岡営業所」は永田さんだけ。情報として登録するだけで、労務費振替・ダッシュボードの集計には入らない
+//   （それらは 現場・本社・その他 だけを対象にしているため）。画面・印刷の「出勤扱い」には数える
+const EXTRA_TYPES = [{ prefix: '永田', types: ['福岡営業所'] }];
+// 画面・印刷の「出勤扱い」に数える区分（現場は別扱い）
+const WORK_TYPES = ['本社', 'その他', '福岡営業所'];
+function entryTypesFor(staffId){
+  const n = (staffName(staffId) || '').replace(/[\s\u3000]/g, '');
+  const ex = EXTRA_TYPES.filter(x => n.startsWith(x.prefix)).flatMap(x => x.types);
+  return ex.length ? [...ENTRY_TYPES, ...ex] : ENTRY_TYPES;
+}
+// 廃止した区分・他の人の区分が保存済みの場合も表示できるようにする
+function typesFor(r){ const base = entryTypesFor(scStaff); return !r.entry_type || base.includes(r.entry_type) ? base : [...base, r.entry_type]; }
 const FREE = '__free__';
 const STAFF_KEY = 'kensetsu.yotei.staff';   // この端末で最後に選んだ担当者
 const RECENT_MAX = 8;
@@ -439,7 +452,7 @@ function komaHtml(date, period){
   return `<div class="koma" data-key="${key}">
     <div class="koma-h">${period}<span class="st st-${st}">${ST_LABEL[st]}</span>
       ${isBlank(r) ? '' : '<button class="clear" data-act="clear">クリア</button>'}</div>
-    <div class="seg" style="--n:${typesFor(r).length}">${typesFor(r).map(t => `<button type="button" data-act="type" data-v="${t}" class="${t === r.entry_type ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div class="seg${typesFor(r).length > 4 ? ' many' : ''}" style="--n:${typesFor(r).length}">${typesFor(r).map(t => `<button type="button" data-act="type" data-v="${t}" class="${t === r.entry_type ? 'on' : ''}">${t}</button>`).join('')}</div>
     ${isGenba ? `<label class="fld"><span>現場（マスタから選択）</span><select data-f="site_id" class="${st === 'need' ? 'need' : ''}">${siteOptions(r.site_id, date)}</select></label>
       ${$('allsites').checked || !MEMBERS_OK ? `<div class="ss"><span class="ss-lb">一覧で見つからないときは、文字で検索</span><input class="ss-q" type="search" placeholder="現場名・コード・略名で検索" autocomplete="off" enterkeyhint="search" aria-label="現場を文字で検索"><div class="ss-list">${searchListHtml('', date)}</div></div>` : ''}` : ''}
     ${hasWork ? `<label class="fld"><span>作業内容</span><select data-f="work_type_id">${wtOptions(r.work_type_id)}</select>
@@ -496,7 +509,7 @@ function renderSummary(){
     if (!r.entry_type) { const d = Number(key.slice(8, 10)); if (!isOff(scYear, scMonth, d)) empty += 0.5; return; }
     let label;
     if (r.entry_type === '現場') { const s = siteById(r.site_id); label = s ? s.site_name : '（現場未選択）'; work += 0.5; }
-    else if (r.entry_type === '本社' || r.entry_type === 'その他') { label = r.entry_type; work += 0.5; }
+    else if (WORK_TYPES.includes(r.entry_type)) { label = r.entry_type; work += 0.5; }
     else label = r.entry_type;
     counts[label] = (counts[label] || 0) + 0.5;
   });
@@ -664,7 +677,7 @@ function buildPrint(){
     if (!r.entry_type) { const d = Number(key.slice(8, 10)); if (!isOff(scYear, scMonth, d)) empty += 0.5; return; }
     let label;
     if (r.entry_type === '現場') { const s = siteById(r.site_id); label = s ? siteLabel(s) : '（現場未選択）'; work += 0.5; }
-    else if (r.entry_type === '本社' || r.entry_type === 'その他') { label = r.entry_type; work += 0.5; }
+    else if (WORK_TYPES.includes(r.entry_type)) { label = r.entry_type; work += 0.5; }
     else label = r.entry_type;
     counts[label] = (counts[label] || 0) + 0.5;
   });
@@ -687,7 +700,7 @@ function buildPrint(){
       <tbody>${rows}</tbody>
     </table>
     <div class="pr-foot"><div class="pr-sum">${head.join('')}${cells.join('')}</div></div>
-    <div class="pr-note">1コマ（午前または午後）＝0.5日で集計。出勤扱い＝現場・本社。</div>`;
+    <div class="pr-note">1コマ（午前または午後）＝0.5日で集計。出勤扱い＝現場・本社${entryTypesFor(scStaff).filter(t => !ENTRY_TYPES.includes(t)).map(t => '・' + t).join('')}。</div>`;
   fitToPage();
 }
 // 内容が多い月でもA4縦1枚に収まるよう、高さを測って縮小する

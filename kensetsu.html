@@ -453,6 +453,17 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'ke
 const PERIODS = ['午前', '午後'];
 // 区分（2026-10-20「その他」は廃止。計上先が決まらないため。研修・出張等は「本社」＋メモ）
 const ENTRY_TYPES = ['現場', '本社', '休み', '有給'];
+// 担当者ごとの追加区分（2026-12-09 武田さん要望）。氏名の先頭で判定
+//   「福岡営業所」は永田さんだけ。情報として登録するだけで、労務費振替・ダッシュボードの集計には入らない
+//   （それらは 現場・本社・その他 だけを対象にしているため）。画面・印刷の「出勤扱い」には数える
+const EXTRA_TYPES = [{ prefix: '永田', types: ['福岡営業所'] }];
+// 画面・印刷の「出勤扱い」に数える区分（現場は別扱い）
+const WORK_TYPES = ['本社', 'その他', '福岡営業所'];
+function entryTypesFor(staffId){
+  const n = (staffName(staffId) || '').replace(/[\s\u3000]/g, '');
+  const ex = EXTRA_TYPES.filter(x => n.startsWith(x.prefix)).flatMap(x => x.types);
+  return ex.length ? [...ENTRY_TYPES, ...ex] : ENTRY_TYPES;
+}
 const FREE = '__free__';
 
 // ---- 共通データ ----
@@ -705,9 +716,9 @@ function rowHtml(date, period, dayNum){
   return `<tr data-key="${key}" class="${period === '午前' ? 'day-start' : ''}${off ? ' off' : ''}${st === 'dirty' || st === 'need' ? ' dirty' : ''}">
     ${dateCell}
     <td class="muted">${period}</td>
-    <td><select data-f="entry_type" style="width:84px;">
+    <td><select data-f="entry_type" style="width:100px;">
       <option value="">（未入力）</option>
-      ${(r.entry_type && !ENTRY_TYPES.includes(r.entry_type) ? [...ENTRY_TYPES, r.entry_type] : ENTRY_TYPES).map(t => `<option${t === r.entry_type ? ' selected' : ''}>${t}</option>`).join('')}
+      ${((b) => r.entry_type && !b.includes(r.entry_type) ? [...b, r.entry_type] : b)(entryTypesFor(scStaff)).map(t => `<option${t === r.entry_type ? ' selected' : ''}>${t}</option>`).join('')}
     </select></td>
     <td style="white-space:nowrap;"><select data-f="site_id" style="width:230px;" ${isGenba ? '' : 'disabled'} class="${st === 'need' ? 'need' : ''}">${isGenba ? siteOptions(r.site_id, date) : '<option value=""></option>'}</select>${isGenba && ($('sc-allsites').checked || !MEMBERS_OK) ? ' <button type="button" class="btn btn-sm" data-ss="1" title="現場名・現場コード・略名で検索して選ぶ">検索</button>' : ''}</td>
     <td style="white-space:nowrap;"><select data-f="work_type_id" style="width:150px;" ${noWork ? 'disabled' : ''}>${noWork ? '<option value=""></option>' : wtOptions(r.work_type_id)}</select>
@@ -836,7 +847,7 @@ function renderScheduleSummary(){
     if (!r.entry_type) { const d = Number(key.slice(8, 10)); if (!isOff(scYear, scMonth, d)) empty += 0.5; return; }
     let label;
     if (r.entry_type === '現場') { const s = siteById(r.site_id); label = s ? s.site_name : '（現場未選択）'; work += 0.5; }
-    else if (r.entry_type === '本社' || r.entry_type === 'その他') { label = r.entry_type; work += 0.5; }
+    else if (WORK_TYPES.includes(r.entry_type)) { label = r.entry_type; work += 0.5; }
     else label = r.entry_type;
     counts[label] = (counts[label] || 0) + 0.5;
   });
