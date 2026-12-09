@@ -109,20 +109,66 @@ dialog .note{font-size:11px;color:var(--text-muted);margin-bottom:12px;line-heig
 .dlg-btns{display:flex;gap:8px;justify-content:flex-end;}
 .print-only{display:none;}
 @media(max-width:640px){.topbar,.tabs{padding-left:16px;padding-right:16px;} .main{padding:16px;} .tabs{top:0;position:static;}}
+.sw-new{display:inline-block;width:16px;height:10px;background:var(--new-bg);border:1px solid #d4b106;border-radius:2px;vertical-align:-1px;margin-right:4px;}
+.new-cnt{display:inline-block;margin-left:10px;padding:1px 8px;border-radius:10px;font-size:11px;font-weight:600;background:var(--new-bg);border:1px solid #d4b106;color:var(--text-primary);vertical-align:2px;}
+.print-head{display:none;}
 @media print{
-  @page{size:A3 landscape;margin:10mm;}
-  body{background:#fff;font-size:11px;}
-  .topbar .controls,.tabs,.gate,.no-print,.banner{display:none!important;}
-  .topbar{position:static;border:none;}
+  /* 印刷（A3横）: 色をそのまま印刷・罫線を濃く・各ページに見出し */
+  @page{size:A3 landscape;margin:8mm 8mm 9mm;}
+  html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  :root,:root[data-theme]{
+    --surface-0:#ffffff; --surface-1:#ffffff; --border:#555; --grid:#555;
+    --text-primary:#000; --text-secondary:#222; --text-muted:#444;
+    --series-1:#1f6fd1; --series-1-soft:#a9cdf5; --series-2:#e2531b; --accent-bg:#ececec;
+    --good:#1a7f37; --warn:#9a6700; --bad:#c00000; --new-bg:#ffe866; --sum-bg:#dce8f7;
+  }
+  body{background:#fff;color:#000;font-size:11px;min-height:0;}
+  .topbar,.tabs,.gate,.no-print,.banner,.tip,dialog{display:none!important;}
+  .main{padding:0;max-width:none;}
   .sec{display:block!important;break-after:page;}
   .sec.no-print{display:none!important;}
-  .sec:last-child{break-after:auto;}
-  .card{border:none;padding:0;}
-  .tbl-wrap,.tbl-wrap.tall{max-height:none;overflow:visible;border:none;}
-  thead th,tfoot td{position:static;}
-  table{font-size:9.5px;} tbody td,thead th{padding:3px 4px;}
-  td.wrap{max-width:200px;}
+  .sec.join{break-after:auto;}
+  .sec.join + .sec{margin-top:6mm;}
   .print-only{display:block;}
+  .print-head.print-only{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;border-bottom:1.5pt solid #000;padding-bottom:1.5mm;margin-bottom:3mm;font-size:10px;}
+  .print-head b{font-size:12px;}
+  .sec.join + .sec .print-head{display:none;}
+  .card{border:none;border-radius:0;padding:0;margin-bottom:5mm;}
+  .card h2{font-size:14px;border-left:5px solid #1f6fd1;padding-left:7px;margin-bottom:2px;}
+  .card .note{font-size:9px;color:#333;margin-bottom:3px;line-height:1.5;}
+  .head-row{margin-bottom:2px;}
+  .tiles{grid-template-columns:repeat(4,1fr);gap:4mm;margin-bottom:4mm;}
+  .tile{border:1pt solid #555;border-radius:4px;padding:6px 10px;break-inside:avoid;}
+  .tile .v{font-size:20px;margin-top:2px;}
+  #sec-summary .card{break-inside:avoid;}
+  .grid2{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:6mm;}
+  .tbl-wrap,.tbl-wrap.tall{max-height:none;overflow:visible;border:none;border-radius:0;}
+  table{font-size:10px;border:1.2pt solid #000;}
+  thead{display:table-header-group;}
+  tfoot{display:table-row-group;}
+  tr{break-inside:avoid;}
+  thead th,tbody td,tfoot td{position:static;border:0.75pt solid #555;padding:3px 4px;color:#000;}
+  thead th{background:#e2e2e2;font-weight:700;font-size:9.5px;text-align:center;white-space:normal;border-bottom:1.2pt solid #000;}
+  tbody td{white-space:nowrap;}
+  td.wrap{white-space:normal;min-width:7em;max-width:none;}
+  td.pre{white-space:pre-line;min-width:7em;max-width:none;}
+  .sec:not(#sec-plan):not(#sec-summary) tbody td:nth-child(n+8):nth-child(-n+10){white-space:normal;min-width:5em;}  /* 施主名・発注者は折り返す */
+  tbody tr:hover{background:none;}
+  tr.new td{background:#ffe866!important;}
+  tfoot td{background:#dce8f7;border-top:1.5pt solid #000;font-weight:700;white-space:nowrap;}
+  table.matrix th,table.matrix td{border:0.75pt solid #555;}
+  table.matrix td.lbl{background:#ececec;}
+  table.matrix tr.total td{background:#dce8f7;}
+  table.matrix td.blank{background:#f4f4f4;}
+  a{color:#000;text-decoration:none;}
+  .neg,.neg *{color:#c00000;}
+  .badge{border-color:#555;color:#000;}
+  .gantt{grid-template-columns:repeat(12,15px);height:11px;}
+  .gantt span{border-left:0.5pt solid #999;}
+  .gantt-h{grid-template-columns:repeat(12,15px);color:#000;}
+  .chart .axis text{fill:#333;}
+  .chart .gridline{stroke:#ccc;}
+  .legend{color:#000;}
 }
 </style>
 </head>
@@ -270,6 +316,9 @@ async function syncAndReload(){
 }
 $('reload').addEventListener('click', syncAndReload);
 $('print').addEventListener('click', () => window.print());
+window.addEventListener('beforeprint', () => { const s = '印刷: ' + new Date().toLocaleString('ja-JP'); document.querySelectorAll('.ph-time').forEach(e => e.textContent = s); });
+const NEW_NOTE = '<span class="sw-new"></span>黄色＝この1か月に kintone へ登録された工事（新規）。';
+const newCnt = rows => { const c = rows.filter(isNew).length; return c ? `<span class="new-cnt">新規 ${c} 件</span>` : ''; };
 $('term').addEventListener('change', e => { termNo = +e.target.value; render(); });
 
 function start(keep){
@@ -364,7 +413,10 @@ function render(){
   const hasNew = KOJI.some(k => k.has_new);
   const banner = hasNew ? '' : `<div class="banner">出来高・区分・支払日は、kintone 同期プログラムの更新後（次回の同期以降）に表示されます。</div>`;
   // 印刷時は全シートを出すため、すべて描画して表示中以外を隠す
-  $('main').innerHTML = banner + defs.map(d => `<section class="sec ${d.id === tab ? '' : 'hidden'} ${d.id === 'pend' ? 'no-print' : ''}" id="sec-${d.id}">${renderSec(d.id)}</section>`).join('');
+  const ls = DATA.last_sync;
+  const printHead = `<div class="print-head print-only"><b>㈱ナンワ 建設事業本部　営業会議資料　第${termNo}期（令和${reiwa(termNo)}年度）</b><span>kintone 最終同期: ${ls ? esc(new Date(ls.at).toLocaleString('ja-JP')) : '—'}　<span class="ph-time"></span></span></div>`;
+  const JOIN = ['a1-done', 'a2-done'];                     // 粗利確定（元請・下請A・B）は改ページせず続けて印刷
+  $('main').innerHTML = banner + defs.map(d => `<section class="sec ${d.id === tab ? '' : 'hidden'} ${d.id === 'pend' ? 'no-print' : ''} ${JOIN.includes(d.id) ? 'join' : ''}" id="sec-${d.id}">${printHead}${renderSec(d.id)}</section>`).join('');
   bindSummary();
   document.title = `営業会議資料 第${termNo}期`;
 }
@@ -526,8 +578,8 @@ function renderList(L){
   const foot = `<tr><td colspan="${span}">小計（${rows.length} 件）</td><td class="num">${yen(sum(rows, k => k.contract))}</td><td class="num">${yen(sum(rows, k => k.change))}</td><td class="num">${yen(sum(rows, k => k.revised))}</td>
     <td class="num">${yen(sum(rows, k => k[gpKey]))}</td><td class="num">${rate(sum(rows, k => k[gpKey]), sum(rows, k => k.revised))}</td>
     ${run ? `<td class="num">${yen(sum(rows, k => k.cost))}</td><td></td><td></td>` : ''}<td colspan="5"></td></tr>`;
-  return `<div class="card"><h2>工事現況表　第${t}期（令和${reiwa(t)}年度）売上・粗利　${esc(L.title)}</h2>
-    <div class="note">kintone の一覧【${t}期会議資料】${esc(L.kv)} と同じ絞り込み：受注形態「${esc(L.type)}」・状況「${L.st.join('・')}」、工事番号順。黄色はこの1か月に kintone へ登録された工事。工事名から kintone を開けます。${run ? '粗利率（右）は 原価 を引いた現時点の率。' : ''}</div>
+  return `<div class="card"><h2>工事現況表　第${t}期（令和${reiwa(t)}年度）売上・粗利　${esc(L.title)}${newCnt(rows)}</h2>
+    <div class="note">${NEW_NOTE}kintone の一覧【${t}期会議資料】${esc(L.kv)} と同じ絞り込み：受注形態「${esc(L.type)}」・状況「${L.st.join('・')}」、工事番号順。<span class="no-print">工事名から kintone を開けます。</span>${run ? '粗利率（右）は 原価 を引いた現時点の率。' : ''}</div>
     <div class="tbl-wrap tall"><table data-sheet="${esc(L.label)}"><thead><tr>${head.map(h => `<th class="${numCols.has(h) ? 'num' : ''}">${h}</th>`).join('')}</tr></thead>
     <tbody>${body || `<tr><td colspan="${head.length}" class="muted">該当する工事はありません</td></tr>`}</tbody><tfoot>${foot}</tfoot></table></div></div>`;
 }
@@ -548,7 +600,7 @@ function renderPlan(rows, title, note, pending){
     <td class="wrap">${esc(k.place || '')}</td><td>${esc(k.prime && k.prime !== '元請' ? k.prime : (k.owner || k.prime || ''))}</td>
     <td class="num">${yen(k.revised)}</td><td class="num">${yen(k.gp_plan)}</td><td class="num">${rate(k.gp_plan, k.revised)}</td><td>${gantt(k, t)}</td><td class="wrap">${esc(k.note || '')}</td></tr>`).join('');
   const cols = pending ? 14 : 12;
-  return `<div class="card"><h2>${esc(title)}　第${t}期</h2><div class="note">${esc(note)} 工期は 令和${reiwa(t)}年度（4月〜3月）の棒で表示。</div>
+  return `<div class="card"><h2>${esc(title)}　第${t}期${newCnt(rows)}</h2><div class="note">${NEW_NOTE}${esc(note)} 工期は 令和${reiwa(t)}年度（4月〜3月）の棒で表示。</div>
     <div class="tbl-wrap tall"><table data-sheet="${pending ? '未確定工事' : '物件予定一覧'}"><thead><tr><th class="num">No</th><th>区分</th>${pending ? '<th>受注形態</th><th>登録日</th>' : ''}<th>工事名</th><th>工事場所</th><th>発注者</th><th class="num">請負金額</th><th class="num">予想粗利</th><th class="num">粗利率</th><th>工期 ${gh}</th><th>備考</th></tr></thead>
     <tbody>${body || `<tr><td colspan="${cols}" class="muted">該当する工事はありません</td></tr>`}</tbody>
     <tfoot><tr><td colspan="${pending ? 7 : 5}">小計（${rows.length} 件）</td><td class="num">${yen(sum(rows, k => k.revised))}</td><td class="num">${yen(sum(rows, k => k.gp_plan))}</td><td class="num">${rate(sum(rows, k => k.gp_plan), sum(rows, k => k.revised))}</td><td colspan="2"></td></tr></tfoot></table></div></div>`;
@@ -561,7 +613,7 @@ function renderCarry(){
     <td>${ymdFull(k.start)}</td><td>${ymdFull(k.end)}</td><td class="wrap">${esc(k.place || '')}</td><td>${esc(k.owner || '')}</td><td>${esc(k.prime || '')}</td><td>${esc(k.other || '')}</td><td>${esc(k.order_doc || '')}</td>
     <td class="num">${yen(k.contract)}</td><td class="num">${yen(k.change)}</td><td class="num">${yen(k.revised)}</td><td class="num">${yen(k.gp_plan)}</td><td class="num">${rate(k.gp_plan, k.revised)}</td>
     <td class="num">${esc(k.dekidaka ?? '')}</td><td>${k.status ? `<span class="badge">${esc(k.status)}</span>` : ''}</td><td>${esc(k.type || '')}</td><td class="wrap">${esc(k.note || '')}</td><td>${esc(k.kind || '')}</td></tr>`).join('');
-  return `<div class="card"><h2>繰越案件一覧　第${t + 1}期</h2><div class="note">「第　期」が第${t + 1}期の工事（kintone【会議資料】繰越案件と同じ・受注形態順）。</div>
+  return `<div class="card"><h2>繰越案件一覧　第${t + 1}期${newCnt(rows)}</h2><div class="note">${NEW_NOTE}「第　期」が第${t + 1}期の工事（kintone【会議資料】繰越案件と同じ・受注形態順）。</div>
     <div class="tbl-wrap tall"><table data-sheet="繰越案件"><thead><tr><th class="num">No</th><th>区分</th><th>工事番号</th><th>工事名</th><th>代理人</th><th>工期(自)</th><th>工期(至)</th><th>工事場所</th><th>施主名</th><th>発注者(元請)</th><th>発注者2</th><th>注文書</th>
     <th class="num">契約額</th><th class="num">増減</th><th class="num">変更契約額</th><th class="num">予想粗利</th><th class="num">粗利率</th><th class="num">出来高</th><th>状況</th><th>受注形態</th><th>備考</th><th>工種</th></tr></thead>
     <tbody>${body || '<tr><td colspan="22" class="muted">該当する工事はありません</td></tr>'}</tbody>
