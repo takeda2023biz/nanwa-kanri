@@ -57,6 +57,17 @@ table.sched tr.day-start{border-top:1px solid #d8d7d0;}
 table.sched tr.off td.date-cell{color:#b45309;}
 table.sched tr.dirty{background:#FFFBEB;}
 table.sched .need{border-color:#e08a2c!important;background:#FFF4E5!important;}
+/* 現場の文字検索（予定入力・「すべての現場から選ぶ」のとき） */
+.ss-pop{position:fixed;z-index:400;width:380px;max-width:calc(100vw - 16px);background:#fff;border:1px solid #c9c8c0;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.18);padding:10px;}
+.ss-pop[hidden]{display:none;}
+.ss-pop .ss-q{width:100%;height:36px;border:2px solid #1a1a1a;border-radius:8px;padding:0 10px;font-size:14px;font-family:inherit;}
+.ss-list{margin-top:6px;display:flex;flex-direction:column;gap:3px;max-height:340px;overflow-y:auto;}
+.ss-item{display:block;width:100%;text-align:left;border:1px solid #e0dfd8;background:#fff;border-radius:6px;padding:6px 8px;cursor:pointer;font-size:13px;line-height:1.4;font-family:inherit;}
+.ss-item:hover,.ss-item.on{background:#f1f0eb;}
+.ss-name{display:block;font-weight:600;}
+.ss-sub{display:block;font-size:11px;color:#777;}
+.ss-tag{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:#27500A;background:#EAF3DE;border-radius:10px;padding:1px 6px;}
+.ss-msg{font-size:12px;color:#777;line-height:1.6;padding:4px 2px;}
 .date-cell{white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600;width:70px;}
 .date-cell .dow{font-weight:400;font-size:11px;margin-left:3px;}
 .date-cell .hol{display:block;font-size:10px;font-weight:400;color:#b45309;}
@@ -188,7 +199,7 @@ table.cf td.ck{width:40px;text-align:center;}
           <div class="hint">
             ・1日＝午前・午後の2コマ。1コマ＝0.5日で集計します。<br>
             ・区分が「現場」のときは現場の選択が必須です。<br>
-            ・現場の選択肢は「最近入力した現場（直近2か月）」と「担当現場（現場代理人・担当者として登録されている現場）」です。ほかの現場は「すべての現場から選ぶ」にチェックすると選べます。<br>
+            ・現場の選択肢は「最近入力した現場（直近2か月）」と「担当現場（現場代理人・担当者として登録されている現場）」です。ほかの現場は「すべての現場から選ぶ」にチェックすると、現場欄の横の「検索」から現場名・現場コード・略名で探して選べます。<br>
             ・選べるのは進行中で、有効な現場コードがある現場だけです。<br>
             ・空欄のコマは保存されません（保存済みの内容を空欄にして保存すると削除されます）。<br>
             ・保存すると同じ日付・コマの内容は上書きされます。<br>
@@ -598,6 +609,59 @@ async function loadRecent(){
   if (error) return;
   data.forEach(r => { if (r.site_id && !RECENT.includes(r.site_id)) RECENT.push(r.site_id); });
 }
+
+// ---- 現場の文字検索（「すべての現場から選ぶ」のとき） ----
+// 全角・半角、カタカナ・ひらがな、大文字・小文字、空白や記号の違いを無視して比べる
+function normQ(s){
+  return String(s ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .replace(/[\s・･\-－ー―‐_\/()（）「」『』【】\[\]〔〕、，,．.。]/g, '');
+}
+// 現場名・現場コード（有効）・別表記・発注者で検索。空白で区切った語はすべて含むものだけ
+function searchSites(q, date){
+  const terms = String(q ?? '').split(/[\s　]+/).map(normQ).filter(Boolean);
+  if (!terms.length) return { total: 0, list: [] };
+  const hits = [];
+  SITES.forEach(s => {
+    if (!selectableSite(s)) return;
+    const codes = CODES.filter(c => c.site_id === s.id && c.status === '有効').map(c => c.code);
+    const fields = [
+      { kind: 'name', text: s.site_name },
+      ...codes.map(t => ({ kind: 'code', text: t })),
+      ...(s.aliases || []).map(t => ({ kind: 'alias', text: t })),
+      { kind: 'client', text: s.client_name || '' },
+    ].map(f => ({ ...f, n: normQ(f.text) }));
+    const all = fields.map(f => f.n).join('|');
+    if (!terms.every(t => all.includes(t))) return;
+    const nName = fields[0].n;
+    let rank = 4;
+    if (nName.startsWith(terms[0])) rank = 0;
+    else if (nName.includes(terms[0])) rank = 1;
+    else if (fields.some(f => f.kind === 'code' && f.n.includes(terms[0]))) rank = 2;
+    else if (fields.some(f => f.kind === 'alias' && f.n.includes(terms[0]))) rank = 3;
+    // 現場名とコードだけでは当たらないとき、どの別表記・発注者で当たったかを添える
+    let sub = '';
+    if (!terms.every(t => fields.some(f => (f.kind === 'name' || f.kind === 'code') && f.n.includes(t)))) {
+      const a = fields.find(f => f.kind === 'alias' && terms.some(t => f.n.includes(t)));
+      const c = fields.find(f => f.kind === 'client' && terms.some(t => f.n.includes(t)));
+      sub = a ? '別表記：' + a.text : c ? '発注者：' + c.text : '';
+    }
+    hits.push({ site: s, rank, sub, mine: !!scStaff && isAssigned(s.id, scStaff, date), recent: RECENT.includes(s.id) });
+  });
+  hits.sort((a, b) => a.rank - b.rank || (b.mine - a.mine) || (b.recent - a.recent) || a.site.site_name.localeCompare(b.site.site_name, 'ja'));
+  return { total: hits.length, list: hits.slice(0, SEARCH_MAX) };
+}
+const SEARCH_MAX = 30;
+function searchListHtml(q, date){
+  if (!normQ(q)) return '<div class="ss-msg">現場名・現場コード・略名の一部を入力すると候補が出ます（例：「高浜」「147」）。空白で区切ると両方を含む現場に絞れます。</div>';
+  const r = searchSites(q, date);
+  if (!r.total) return '<div class="ss-msg">見つかりません。別の言い方（略名・地名・現場コード）でお試しください。完了した現場や現場コードのない現場は出ません。</div>';
+  return r.list.map(h => `<button type="button" class="ss-item" data-act="pick" data-id="${h.site.id}">
+      <span class="ss-name">${esc(siteLabel(h.site))}${h.mine ? '<span class="ss-tag">担当</span>' : ''}${h.recent ? '<span class="ss-tag">最近</span>' : ''}</span>
+      ${h.sub ? `<span class="ss-sub">${esc(h.sub)}</span>` : ''}</button>`).join('') +
+    (r.total > r.list.length ? `<div class="ss-msg">ほか ${r.total - r.list.length} 件あります。もう少し詳しく入力してください。</div>` : '');
+}
+
 const RECENT_MAX = 8;
 function siteOptions(current, date){
   const opt = s => `<option value="${s.id}"${s.id === current ? ' selected' : ''}>${esc(siteLabel(s))}</option>`;
@@ -645,7 +709,7 @@ function rowHtml(date, period, dayNum){
       <option value="">（未入力）</option>
       ${(r.entry_type && !ENTRY_TYPES.includes(r.entry_type) ? [...ENTRY_TYPES, r.entry_type] : ENTRY_TYPES).map(t => `<option${t === r.entry_type ? ' selected' : ''}>${t}</option>`).join('')}
     </select></td>
-    <td><select data-f="site_id" style="width:230px;" ${isGenba ? '' : 'disabled'} class="${st === 'need' ? 'need' : ''}">${isGenba ? siteOptions(r.site_id, date) : '<option value=""></option>'}</select></td>
+    <td style="white-space:nowrap;"><select data-f="site_id" style="width:230px;" ${isGenba ? '' : 'disabled'} class="${st === 'need' ? 'need' : ''}">${isGenba ? siteOptions(r.site_id, date) : '<option value=""></option>'}</select>${isGenba && ($('sc-allsites').checked || !MEMBERS_OK) ? ' <button type="button" class="btn btn-sm" data-ss="1" title="現場名・現場コード・略名で検索して選ぶ">検索</button>' : ''}</td>
     <td style="white-space:nowrap;"><select data-f="work_type_id" style="width:150px;" ${noWork ? 'disabled' : ''}>${noWork ? '<option value=""></option>' : wtOptions(r.work_type_id)}</select>
       ${r.work_type_id === FREE && !noWork ? `<input data-f="work_type_free" style="width:120px;" placeholder="作業内容" value="${esc(r.work_type_free)}">` : ''}</td>
     <td><input data-f="note" style="width:150px;" value="${esc(r.note)}"></td>
@@ -717,7 +781,48 @@ $('sc-body').addEventListener('input', e => {
   tr.classList.toggle('dirty', st === 'dirty' || st === 'need');
   renderScheduleSummary();
 });
+// ---- 現場の文字検索（ポップアップ） ----
+let ssKey = '';
+function openSiteSearch(btn){
+  ssKey = btn.closest('tr').dataset.key;
+  let pop = $('ss-pop');
+  if (!pop) {
+    pop = document.createElement('div'); pop.id = 'ss-pop'; pop.className = 'ss-pop'; pop.hidden = true;
+    pop.innerHTML = '<input class="ss-q" id="ss-pop-q" type="search" placeholder="現場名・コード・略名で検索" autocomplete="off" aria-label="現場を文字で検索"><div class="ss-list" id="ss-pop-list"></div>';
+    document.body.appendChild(pop);
+    $('ss-pop-q').addEventListener('input', () => { $('ss-pop-list').innerHTML = searchListHtml($('ss-pop-q').value, ssKey.slice(0, 10)); });
+    $('ss-pop-q').addEventListener('keydown', e => {
+      if (e.key === 'Escape') { closeSiteSearch(); return; }
+      if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+      e.preventDefault();
+      const first = pop.querySelector('.ss-item'); if (first) first.click();
+    });
+    pop.addEventListener('click', e => {
+      const b = e.target.closest('.ss-item'); if (!b) return;
+      const key = ssKey; const r = drafts[key];
+      closeSiteSearch();
+      if (!r || r.entry_type !== '現場') return;
+      r.site_id = b.dataset.id;
+      rerenderRow(key);
+      if (MEMBERS_OK && scStaff && !isAssigned(r.site_id, scStaff, key.slice(0, 10))) offerAddMember(r.site_id);
+    });
+    document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('[data-ss]')) closeSiteSearch(); });
+    window.addEventListener('resize', closeSiteSearch);
+    window.addEventListener('scroll', closeSiteSearch);
+  }
+  $('ss-pop-q').value = '';
+  $('ss-pop-list').innerHTML = searchListHtml('', ssKey.slice(0, 10));
+  pop.hidden = false;
+  const rc = btn.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  pop.style.left = Math.max(8, Math.min(rc.right - w, window.innerWidth - w - 8)) + 'px';
+  const H = 410;
+  pop.style.top = (rc.bottom + 4 + H > window.innerHeight && rc.top > H + 8 ? rc.top - 4 - H : rc.bottom + 4) + 'px';
+  $('ss-pop-q').focus();
+}
+function closeSiteSearch(){ const pop = $('ss-pop'); if (pop) pop.hidden = true; }
 $('sc-body').addEventListener('click', e => {
+  if (e.target.dataset.ss) { openSiteSearch(e.target); return; }
   if (!e.target.dataset.copy) return;
   const amKey = e.target.closest('tr').dataset.key;
   const pmKey = amKey.replace('|午前', '|午後');

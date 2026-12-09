@@ -79,6 +79,17 @@ button,select,input{font-family:inherit;color:inherit;}
 .free{margin-top:6px;}
 .copy{width:100%;height:40px;border:1px dashed #b9b8b0;background:#fafaf8;border-radius:8px;font-size:13px;cursor:pointer;margin-top:2px;}
 .koma.dirty{}
+/* 現場の文字検索 */
+.ss{margin:-2px 0 8px;}
+.ss-lb{display:block;font-size:11px;color:#777;margin-bottom:3px;}
+.ss-q{width:100%;height:42px;border:2px solid #1a1a1a;border-radius:8px;padding:0 10px;font-size:16px;background:#fff;}
+.ss-list{margin-top:6px;display:flex;flex-direction:column;gap:4px;max-height:320px;overflow-y:auto;}
+.ss-item{display:block;width:100%;text-align:left;border:1px solid #d8d7d0;background:#fff;border-radius:8px;padding:9px 10px;cursor:pointer;font-size:14px;line-height:1.4;}
+.ss-item:active,.ss-item:hover{background:#f1f0eb;}
+.ss-name{display:block;font-weight:600;}
+.ss-sub{display:block;font-size:11px;color:#777;margin-top:2px;}
+.ss-tag{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:#27500A;background:#EAF3DE;border-radius:10px;padding:1px 6px;vertical-align:1px;}
+.ss-msg{font-size:12px;color:#777;line-height:1.6;padding:4px 2px;}
 /* 下部の保存バー */
 .savebar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e0dfd8;z-index:60;padding:10px 16px calc(10px + env(safe-area-inset-bottom));}
 .savebar-in{max-width:880px;margin:0 auto;display:flex;align-items:center;gap:12px;}
@@ -136,7 +147,7 @@ button,select,input{font-family:inherit;color:inherit;}
       <button class="mbtn" id="next" aria-label="次の月">▶</button>
       <button class="mbtn" id="today-btn">今日</button>
       <span class="spacer"></span>
-      <label class="opt" title="ふだんは「最近入力した現場」と「担当現場」だけを表示します"><input type="checkbox" id="allsites"> すべての現場から選ぶ</label>
+      <label class="opt" title="ふだんは「最近入力した現場」と「担当現場」だけを表示します。チェックすると、すべての現場を文字で検索できます"><input type="checkbox" id="allsites"> すべての現場から選ぶ</label>
     </div>
   </div>
 </div>
@@ -157,7 +168,7 @@ button,select,input{font-family:inherit;color:inherit;}
   <div class="hint">
     ・1日＝午前・午後の2コマ。1コマ＝0.5日で集計します。<br>
     ・日付をタップすると入力欄が開きます。区分が「現場」のときは現場の選択が必須です。<br>
-    ・現場の選択肢は「最近入力した現場（直近2か月）」と「担当現場」です。ほかの現場は「すべての現場から選ぶ」にチェックすると選べます。<br>
+    ・現場の選択肢は「最近入力した現場（直近2か月）」と「担当現場」です。ほかの現場は「すべての現場から選ぶ」にチェックすると、現場名・現場コード・略名で検索して選べます。<br>
     ・入力しただけでは保存されません。最後に画面下の「保存」を押してください。<br>
     ・保存済みのコマを「クリア」して保存すると削除されます。<br>
     ・PCとスマホのどちらで入力しても同じ予定に保存されます。開きっぱなしの画面に戻ったときは、自動で最新の内容を読み直します。
@@ -234,6 +245,58 @@ function isAssigned(siteId, empId, date){
 }
 function hasValidCode(siteId){ return CODES.some(c => c.site_id === siteId && c.status === '有効'); }
 function selectableSite(s){ return s.status === '進行中' && hasValidCode(s.id); }
+
+// ---- 現場の文字検索（「すべての現場から選ぶ」のとき） ----
+// 全角・半角、カタカナ・ひらがな、大文字・小文字、空白や記号の違いを無視して比べる
+function normQ(s){
+  return String(s ?? '').normalize('NFKC').toLowerCase()
+    .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+    .replace(/[\s・･\-－ー―‐_\/()（）「」『』【】\[\]〔〕、，,．.。]/g, '');
+}
+// 現場名・現場コード（有効）・別表記・発注者で検索。空白で区切った語はすべて含むものだけ
+function searchSites(q, date){
+  const terms = String(q ?? '').split(/[\s　]+/).map(normQ).filter(Boolean);
+  if (!terms.length) return { total: 0, list: [] };
+  const hits = [];
+  SITES.forEach(s => {
+    if (!selectableSite(s)) return;
+    const codes = CODES.filter(c => c.site_id === s.id && c.status === '有効').map(c => c.code);
+    const fields = [
+      { kind: 'name', text: s.site_name },
+      ...codes.map(t => ({ kind: 'code', text: t })),
+      ...(s.aliases || []).map(t => ({ kind: 'alias', text: t })),
+      { kind: 'client', text: s.client_name || '' },
+    ].map(f => ({ ...f, n: normQ(f.text) }));
+    const all = fields.map(f => f.n).join('|');
+    if (!terms.every(t => all.includes(t))) return;
+    const nName = fields[0].n;
+    let rank = 4;
+    if (nName.startsWith(terms[0])) rank = 0;
+    else if (nName.includes(terms[0])) rank = 1;
+    else if (fields.some(f => f.kind === 'code' && f.n.includes(terms[0]))) rank = 2;
+    else if (fields.some(f => f.kind === 'alias' && f.n.includes(terms[0]))) rank = 3;
+    // 現場名とコードだけでは当たらないとき、どの別表記・発注者で当たったかを添える
+    let sub = '';
+    if (!terms.every(t => fields.some(f => (f.kind === 'name' || f.kind === 'code') && f.n.includes(t)))) {
+      const a = fields.find(f => f.kind === 'alias' && terms.some(t => f.n.includes(t)));
+      const c = fields.find(f => f.kind === 'client' && terms.some(t => f.n.includes(t)));
+      sub = a ? '別表記：' + a.text : c ? '発注者：' + c.text : '';
+    }
+    hits.push({ site: s, rank, sub, mine: !!scStaff && isAssigned(s.id, scStaff, date), recent: RECENT.includes(s.id) });
+  });
+  hits.sort((a, b) => a.rank - b.rank || (b.mine - a.mine) || (b.recent - a.recent) || a.site.site_name.localeCompare(b.site.site_name, 'ja'));
+  return { total: hits.length, list: hits.slice(0, SEARCH_MAX) };
+}
+const SEARCH_MAX = 30;
+function searchListHtml(q, date){
+  if (!normQ(q)) return '<div class="ss-msg">現場名・現場コード・略名の一部を入力すると候補が出ます（例：「高浜」「147」）。空白で区切ると両方を含む現場に絞れます。</div>';
+  const r = searchSites(q, date);
+  if (!r.total) return '<div class="ss-msg">見つかりません。別の言い方（略名・地名・現場コード）でお試しください。完了した現場や現場コードのない現場は出ません。</div>';
+  return r.list.map(h => `<button type="button" class="ss-item" data-act="pick" data-id="${h.site.id}">
+      <span class="ss-name">${esc(siteLabel(h.site))}${h.mine ? '<span class="ss-tag">担当</span>' : ''}${h.recent ? '<span class="ss-tag">最近</span>' : ''}</span>
+      ${h.sub ? `<span class="ss-sub">${esc(h.sub)}</span>` : ''}</button>`).join('') +
+    (r.total > r.list.length ? `<div class="ss-msg">ほか ${r.total - r.list.length} 件あります。もう少し詳しく入力してください。</div>` : '');
+}
 
 // =====================================================================
 // データ読み込み（予定入力に必要なものだけ）
@@ -377,7 +440,8 @@ function komaHtml(date, period){
     <div class="koma-h">${period}<span class="st st-${st}">${ST_LABEL[st]}</span>
       ${isBlank(r) ? '' : '<button class="clear" data-act="clear">クリア</button>'}</div>
     <div class="seg" style="--n:${typesFor(r).length}">${typesFor(r).map(t => `<button type="button" data-act="type" data-v="${t}" class="${t === r.entry_type ? 'on' : ''}">${t}</button>`).join('')}</div>
-    ${isGenba ? `<label class="fld"><span>現場（マスタから選択）</span><select data-f="site_id" class="${st === 'need' ? 'need' : ''}">${siteOptions(r.site_id, date)}</select></label>` : ''}
+    ${isGenba ? `<label class="fld"><span>現場（マスタから選択）</span><select data-f="site_id" class="${st === 'need' ? 'need' : ''}">${siteOptions(r.site_id, date)}</select></label>
+      ${$('allsites').checked || !MEMBERS_OK ? `<div class="ss"><span class="ss-lb">一覧で見つからないときは、文字で検索</span><input class="ss-q" type="search" placeholder="現場名・コード・略名で検索" autocomplete="off" enterkeyhint="search" aria-label="現場を文字で検索"><div class="ss-list">${searchListHtml('', date)}</div></div>` : ''}` : ''}
     ${hasWork ? `<label class="fld"><span>作業内容</span><select data-f="work_type_id">${wtOptions(r.work_type_id)}</select>
       ${r.work_type_id === FREE ? `<input class="free" data-f="work_type_free" placeholder="作業内容を入力" value="${esc(r.work_type_free)}">` : ''}</label>` : ''}
     ${r.entry_type ? `<label class="fld"><span>メモ</span><input data-f="note" value="${esc(r.note)}"></label>` : ''}
@@ -468,6 +532,10 @@ $('days').addEventListener('click', e => {
     if (v === '休み' || v === '有給') { r.work_type_id = ''; r.work_type_free = ''; }
     rerenderDay(date);
     if (v === '現場') { const s = $('d-' + date).querySelector(`.koma[data-key="${key}"] select[data-f="site_id"]`); if (s) s.focus(); }
+  } else if (act === 'pick') {
+    r.site_id = b.dataset.id;
+    rerenderDay(date);
+    if (MEMBERS_OK && scStaff && !isAssigned(r.site_id, scStaff, date)) offerAddMember(r.site_id);
   } else if (act === 'clear') {
     drafts[key] = emptyRec(); rerenderDay(date);
   } else if (act === 'copy') {
@@ -488,10 +556,21 @@ $('days').addEventListener('change', e => {
   }
 });
 $('days').addEventListener('input', e => {
+  if (e.target.classList.contains('ss-q')) {
+    const date = e.target.closest('.koma').dataset.key.slice(0, 10);
+    e.target.parentElement.querySelector('.ss-list').innerHTML = searchListHtml(e.target.value, date);
+    return;
+  }
   const f = e.target.dataset.f; if (f !== 'note' && f !== 'work_type_free') return;
   const key = e.target.closest('.koma').dataset.key;
   drafts[key][f] = e.target.value;
   refreshHead(key.slice(0, 10));
+});
+// 検索欄で Enter：先頭の候補を選ぶ
+$('days').addEventListener('keydown', e => {
+  if (!e.target.classList.contains('ss-q') || e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  const first = e.target.parentElement.querySelector('.ss-item'); if (first) first.click();
 });
 // 担当外の現場を選んだとき、担当者に追加するか確認（追加しなくても入力・保存はできる）
 async function offerAddMember(siteId){
