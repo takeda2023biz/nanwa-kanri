@@ -493,7 +493,8 @@ function schToday(p){if(!p)return[];const t=ymd(new Date());
 // 席に札を出すのは「休み・外出系・会議系」だけ（空欄の予定や見積・確認などの社内作業は詳細にだけ出す）
 const chipKind=k=>kindClass(k)!=="k-etc";
 // 終日の予定のうち、座席表（札・不在の表示）に出さないもの。詳細の「今日の予定」には出る
-const ALLDAY_HIDE=/入札/;
+// 12/09 武田さん：時間の入っていない「来訪」も札を出さない（時刻つきの来訪は今までどおり札を出す）
+const ALLDAY_HIDE=/入札|来訪/;
 const hideAllDay=e=>!e.start_time&&ALLDAY_HIDE.test(e.kind||"");
 // 終日の予定のうち、出勤打刻（在席）があれば緑丸と札を並べて出し、薄くしないもの（会社に寄ってから現場へ、などがあるため）
 const ALLDAY_WITH_ATT=/現場|出張|往訪/;
@@ -523,8 +524,9 @@ function render(){if(drag){pendingRender=true;return;}renderTabs();
   if(S.sheet&&["detail","phone","room"].includes(S.sheet.mode)&&!(S.sheet.mode==="phone"&&S.edit))renderSheet();}
 function renderTabs(){
   const D=derive(),nav=$("#floors");nav.replaceChildren();
-  for(const f of FLOORS){const n=S.seats.filter(s=>s.floor===f&&D.bySeat[s.id]).length;
-    nav.append(h("button",{type:"button","aria-pressed":String(S.floor===f),onclick:()=>setFloor(f)},h("span",{class:"fl",text:f}),h("span",{class:"ct",text:S.loaded?`${n}名`:""})));}
+  // 12/09 武田さん：フロア切り替えの人数（〇名）は出さない
+  for(const f of FLOORS){
+    nav.append(h("button",{type:"button","aria-pressed":String(S.floor===f),onclick:()=>setFloor(f)},h("span",{class:"fl",text:f})));}
 }
 function setFloor(f){S.floor=f;try{localStorage.setItem("seat-floor",f)}catch(e){}closeSheet();render();}
 function selected(kind,id){const sh=S.sheet;if(!sh)return false;
