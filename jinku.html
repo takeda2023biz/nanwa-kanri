@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex">
+<title>人工集計</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<!--
+  人工集計（jinku.html） 2026-12-14
+  ・予定入力（staff_schedules）の保存済みデータを集計して表示する（1コマ＝0.5日）
+  ・認証コードを入れた人だけが見られる。コードの確認と集計は DB の関数 kensetsu.jinku_data（SQL 24）
+  ・① 月別: 1か月の 現場 × 担当者　② 現場別: 1現場の 担当者 × 月（期間を選べる）
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+html{-webkit-text-size-adjust:100%;}
+body{font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-serif;font-size:14px;background:#f5f5f3;color:#1a1a1a;min-height:100vh;}
+button,select,input{font-family:inherit;color:inherit;}
+.hidden{display:none!important;}
+.muted{color:#999;}
+/* 認証コード */
+.gate{max-width:420px;margin:12vh auto 0;padding:28px 24px;background:#fff;border:1px solid #e8e7e0;border-radius:14px;}
+.gate h1{font-size:20px;margin-bottom:8px;}
+.gate p{font-size:13px;color:#555;line-height:1.8;margin-bottom:16px;}
+.gate form{display:flex;flex-direction:column;gap:10px;}
+.gate input[type=password]{height:46px;border:1px solid #d8d7d0;border-radius:10px;padding:0 12px;font-size:17px;}
+.gate .remember{display:flex;align-items:center;gap:8px;font-size:13px;color:#444;}
+.gate .remember input{width:18px;height:18px;}
+.primary{height:46px;border:none;border-radius:10px;background:#185FA5;color:#fff!important;font-size:16px;font-weight:700;cursor:pointer;}
+.primary:disabled{opacity:.6;}
+.gate .err{min-height:20px;margin-top:10px;font-size:13px;color:#A32D2D;}
+/* 上部 */
+.top{background:#fff;border-bottom:1px solid #e0dfd8;position:sticky;top:0;z-index:50;}
+.top-in{max-width:1200px;margin:0 auto;padding:10px 16px;display:flex;flex-direction:column;gap:8px;}
+.row1{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.title{font-size:16px;font-weight:700;white-space:nowrap;}
+.title small{display:block;font-size:10px;font-weight:400;color:#888;}
+.spacer{flex:1;}
+.mbtn{height:36px;min-width:40px;border:1px solid #d8d7d0;border-radius:8px;background:#fff;font-size:13px;cursor:pointer;padding:0 10px;white-space:nowrap;}
+.mbtn:active{background:#eee;}
+.mbtn:disabled{opacity:.5;}
+.tabs{display:flex;gap:4px;}
+.tab{flex:1;height:40px;border:1px solid #d8d7d0;background:#fff;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;}
+.tab.on{background:#185FA5;border-color:#185FA5;color:#fff;}
+.main{max-width:1200px;margin:0 auto;padding:12px 16px 40px;}
+/* 条件 */
+.ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+.month{font-size:17px;font-weight:700;min-width:110px;text-align:center;font-variant-numeric:tabular-nums;}
+.ctl select,.ctl input[type=search]{height:36px;border:1px solid #d8d7d0;border-radius:8px;padding:0 8px;font-size:14px;background:#fff;}
+.ctl input[type=search]{min-width:180px;flex:1;max-width:320px;}
+.opt{display:flex;align-items:center;gap:6px;font-size:13px;color:#444;cursor:pointer;user-select:none;}
+.opt input{width:18px;height:18px;}
+/* カード・表 */
+.card{background:#fff;border:1px solid #e8e7e0;border-radius:10px;padding:12px 14px;margin-bottom:12px;}
+.card h2{font-size:15px;margin-bottom:4px;}
+.info{font-size:12px;color:#666;line-height:1.7;}
+.kpis{display:flex;gap:18px;flex-wrap:wrap;margin-top:6px;font-size:13px;}
+.kpis b{font-size:18px;font-variant-numeric:tabular-nums;}
+.tbl-wrap{overflow:auto;max-height:calc(100vh - 230px);border:1px solid #e8e7e0;border-radius:10px;background:#fff;}
+table{border-collapse:separate;border-spacing:0;font-size:13px;min-width:100%;}
+th,td{padding:6px 8px;border-bottom:1px solid #f0efea;border-right:1px solid #f0efea;white-space:nowrap;}
+thead th{position:sticky;top:0;background:#f7f6f2;z-index:2;font-weight:600;font-size:12px;}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;}
+td.num{min-width:52px;}
+.sticky{position:sticky;left:0;background:#fff;z-index:1;max-width:300px;overflow:hidden;text-overflow:ellipsis;}
+thead th.sticky{z-index:3;background:#f7f6f2;}
+tr.sub td{background:#f3f7fc;font-weight:700;}
+tr.sub td.sticky{background:#f3f7fc;}
+tr.grand td{background:#eef3f9;font-weight:700;border-top:2px solid #c9d6e6;}
+tr.grand td.sticky{background:#eef3f9;}
+tr.kubun td{color:#555;}
+td.tot,th.tot{background:#fafaf7;font-weight:700;}
+tr.click{cursor:pointer;}
+tr.click:hover td{background:#f6f9fd;}
+.code{font-size:11px;color:#777;margin-left:4px;}
+.badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:9px;background:#eee;color:#555;margin-left:6px;vertical-align:1px;}
+.badge.done{background:#E1F5EE;color:#0F6E56;}
+.dot{color:#ccc;}
+.note{font-size:12px;color:#777;line-height:1.7;margin-top:8px;}
+.empty{padding:28px;text-align:center;color:#888;}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99;}
+.toast.show{opacity:1;}
+.print-head{display:none;}
+@media (max-width:600px){
+  .main{padding:10px 8px 40px;}
+  .sticky{white-space:normal;min-width:120px;max-width:140px;font-size:12px;line-height:1.4;word-break:break-all;}
+  .code{display:block;margin-left:0;}
+  .row1 .mbtn{height:32px;padding:0 8px;font-size:12px;min-width:0;}
+  .tab{font-size:13px;}
+  .ctl input[type=search]{min-width:0;max-width:none;width:100%;}
+  .tbl-wrap{max-height:none;}
+}
+@media print{
+  @page{size:A4 landscape;margin:10mm;}
+  body{background:#fff;font-size:11px;}
+  .top,.ctl,.gate,.no-print,.toast{display:none!important;}
+  .main{max-width:none;padding:0;}
+  .print-head{display:block;font-size:12px;margin-bottom:6px;}
+  .card{border:none;padding:0;margin-bottom:6px;}
+  .tbl-wrap{max-height:none;overflow:visible;border:none;}
+  table{font-size:10px;border-collapse:collapse;}
+  th,td{padding:3px 5px;border:0.6pt solid #888;}
+  thead th{position:static;background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .sticky{position:static;max-width:none;}
+  tr{break-inside:avoid;}
+  thead{display:table-header-group;}
+}
+</style>
+</head>
+<body>
+
+<!-- 認証コード -->
+<div class="gate" id="gate">
+  <h1>人工集計</h1>
+  <p>予定入力のデータから、現場ごと・担当者ごとの人工（日数）を集計して表示します。<br>認証コードを入力してください。</p>
+  <form id="gate-form" autocomplete="off">
+    <input id="gate-key" type="password" autocomplete="current-password" placeholder="認証コード" aria-label="認証コード">
+    <label class="remember"><input type="checkbox" id="gate-remember"> この端末で覚える（共用のPCでは外してください）</label>
+    <button class="primary" id="gate-btn" type="submit">表示する</button>
+  </form>
+  <div class="err" id="gate-err"></div>
+</div>
+
+<div id="app" class="hidden">
+  <div class="top">
+    <div class="top-in">
+      <div class="row1">
+        <div class="title">人工集計<small id="load-info"></small></div>
+        <span class="spacer"></span>
+        <button class="mbtn" id="reload" title="最新のデータを読み込み直します">更新</button>
+        <button class="mbtn" id="csv">CSV</button>
+        <button class="mbtn" id="print">印刷</button>
+        <button class="mbtn" id="logout" title="認証コードを消して閉じます">閉じる</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-view="month" role="tab">月別（現場 × 担当者）</button>
+        <button class="tab" data-view="site" role="tab">現場別（担当者 × 月）</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- ① 月別 -->
+    <section id="v-month">
+      <div class="ctl">
+        <button class="mbtn" id="m-prev" aria-label="前の月">◀</button>
+        <span class="month" id="m-label"></span>
+        <button class="mbtn" id="m-next" aria-label="次の月">▶</button>
+        <input type="search" id="m-q" placeholder="現場名・現場コードで絞り込み">
+        <label class="opt"><input type="checkbox" id="m-kubun"> 本社・休み・有給なども表示</label>
+      </div>
+      <div class="print-head" id="m-phead"></div>
+      <div class="tbl-wrap" id="m-table"></div>
+      <div class="note no-print">数字は日数（午前・午後の1コマ＝0.5日）。現場コードが複数ある現場は、現場単位の合計です。現場名をタップすると、その現場の担当者 × 月の表を開きます。</div>
+    </section>
+
+    <!-- ② 現場別 -->
+    <section id="v-site" class="hidden">
+      <div class="ctl">
+        <select id="s-site" aria-label="現場" style="max-width:100%;min-width:200px;flex:1"></select>
+        <label class="opt">期間</label>
+        <select id="s-from" aria-label="開始月"></select>
+        <span>〜</span>
+        <select id="s-to" aria-label="終了月"></select>
+        <button class="mbtn" id="s-all">全期間</button>
+      </div>
+      <div class="ctl" id="s-list-ctl">
+        <input type="search" id="s-q" placeholder="現場名・現場コードで絞り込み">
+      </div>
+      <div class="print-head" id="s-phead"></div>
+      <div id="s-head"></div>
+      <div class="tbl-wrap" id="s-table"></div>
+      <div class="note no-print" id="s-note"></div>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// =====================================================================
+// 設定（予定入力と同じ Supabase）
+// =====================================================================
+const SUPABASE_URL = 'https://cicxvcjnvkynhukbnrns.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNpY3h2Y2pudmt5bmh1a2Jucm5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwNjI4ODYsImV4cCI6MjA5MTYzODg4Nn0.MQs-YYzLJ-gEgvgY7vyw2NGwzqc76TLWIq08GDK8sMQ';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'kensetsu' } });
+const KEY_STORE = 'jinku_key';
+const KUBUN_ORDER = ['本社', '福岡営業所', 'その他', '休み', '有給'];
+
+// =====================================================================
+// 共通
+// =====================================================================
+const $ = id => document.getElementById(id);
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function fmt(v){ return (Math.round(v * 10) / 10).toFixed(1).replace(/\.0$/, '.0'); }
+function cell(v){ return v ? fmt(v) : '<span class="dot">·</span>'; }
+function ymLabel(ym){ const [y, m] = ym.split('-'); return `${y}年${Number(m)}月`; }
+function ymShort(ym){ const [y, m] = ym.split('-'); return `${y.slice(2)}/${m}`; }
+function ymAdd(ym, n){ let [y, m] = ym.split('-').map(Number); m += n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return `${y}-${String(m).padStart(2, '0')}`; }
+function ymRange(a, b){ const out = []; for (let x = a; x <= b; x = ymAdd(x, 1)) out.push(x); return out; }
+function thisYm(){ const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function norm(s){ return String(s || '').normalize('NFKC').toLowerCase().replace(/[\s\-‐－−ー・()（）]/g, ''); }
+function getKey(){ try { return localStorage.getItem(KEY_STORE) || sessionStorage.getItem(KEY_STORE); } catch(e){ return null; } }
+function setKey(k, remember){
+  try {
+    localStorage.removeItem(KEY_STORE); sessionStorage.removeItem(KEY_STORE);
+    if (k) (remember ? localStorage : sessionStorage).setItem(KEY_STORE, k);
+  } catch(e){}
+}
+let toastTimer;
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200); }
+function nameOf(e){ return e ? e.name.replace(/　/g, ' ') : '（不明）'; }
+
+// =====================================================================
+// データ
+// =====================================================================
+let D = null;            // { rows, staff, sites, ... }
+let STAFF = {}, SITES = {}, YMS = [];
+let view = 'month', mYm = null, sSite = '', sFrom = null, sTo = null;
+
+async function load(key){
+  const { data, error } = await sb.rpc('jinku_data', { p_key: key });
+  if (error) throw error;
+  return data;
+}
+function prepare(data){
+  D = data;
+  STAFF = {}; D.staff.forEach((s, i) => STAFF[s.id] = { ...s, order: i });
+  SITES = {}; D.sites.forEach(s => SITES[s.id] = s);
+  D.rows = D.rows.map(([ym, emp, site, type, days]) => ({ ym, emp, site, type, days: Number(days) }));
+  YMS = [...new Set(D.rows.map(r => r.ym))].sort();
+  const t = new Date(D.generated_at || Date.now());
+  $('load-info').textContent = `${D.label ? D.label + '・' : ''}読込 ${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+}
+function siteName(id){ const s = SITES[id]; return s ? s.name : '（不明な現場）'; }
+function siteCodes(id){ const s = SITES[id]; return s && s.codes ? s.codes : ''; }
+function siteSortKey(id){ const c = siteCodes(id); return (c ? '0' + c : '1') + siteName(id); }
+function staffSort(a, b){ return ((STAFF[a] || {}).order ?? 999) - ((STAFF[b] || {}).order ?? 999); }
+function siteMatch(id, q){ if (!q) return true; const n = norm(q); return n.split(/\s+/).every(w => norm(siteName(id) + siteCodes(id)).includes(w)); }
+function siteLabelHtml(id){ const c = siteCodes(id); return `${esc(siteName(id))}${c ? `<span class="code">${esc(c)}</span>` : '<span class="code">コードなし</span>'}`; }
+function siteLabelText(id){ const c = siteCodes(id); return siteName(id) + (c ? `（${c}）` : ''); }
+
+// =====================================================================
+// ① 月別（現場 × 担当者）
+// =====================================================================
+function monthData(){
+  const rows = D.rows.filter(r => r.ym === mYm);
+  const q = $('m-q').value.trim();
+  const showKubun = $('m-kubun').checked;
+  const site = {}, kubun = {}, emps = new Set();
+  rows.forEach(r => {
+    if (r.type === '現場') {
+      const id = r.site || '';
+      if (!siteMatch(id, q)) return;
+      (site[id] = site[id] || {})[r.emp] = (site[id][r.emp] || 0) + r.days; emps.add(r.emp);
+    } else if (showKubun) {
+      (kubun[r.type] = kubun[r.type] || {})[r.emp] = (kubun[r.type][r.emp] || 0) + r.days; emps.add(r.emp);
+    }
+  });
+  const siteIds = Object.keys(site).sort((a, b) => siteSortKey(a).localeCompare(siteSortKey(b), 'ja'));
+  const kubunKeys = Object.keys(kubun).sort((a, b) => (KUBUN_ORDER.indexOf(a) + 99) % 99 - (KUBUN_ORDER.indexOf(b) + 99) % 99 || a.localeCompare(b, 'ja'));
+  const cols = [...emps].sort(staffSort);
+  return { site, kubun, siteIds, kubunKeys, cols, any: rows.length > 0 };
+}
+function renderMonth(){
+  $('m-label').textContent = ymLabel(mYm);
+  $('m-prev').disabled = !YMS.length || mYm <= YMS[0];
+  $('m-next').disabled = !YMS.length || mYm >= YMS[YMS.length - 1];
+  const m = monthData();
+  $('m-phead').textContent = `人工集計　${ymLabel(mYm)}　現場 × 担当者（日）　印刷 ${new Date().toLocaleString('ja-JP')}`;
+  if (!m.siteIds.length && !m.kubunKeys.length) {
+    $('m-table').innerHTML = `<div class="empty">${m.any ? '条件に合う現場がありません。' : 'この月の保存済みの予定はありません。'}</div>`;
+    return;
+  }
+  const sumRow = (obj) => m.cols.map(e => obj[e] || 0);
+  const th = m.cols.map(e => `<th class="num">${esc(nameOf(STAFF[e]))}</th>`).join('');
+  const tr = (label, vals, cls = '', attr = '') => `<tr class="${cls}"${attr}><td class="sticky">${label}</td>${vals.map(v => `<td class="num">${cell(v)}</td>`).join('')}<td class="num tot">${fmt(vals.reduce((a, b) => a + b, 0))}</td></tr>`;
+  let body = '';
+  const genbaTot = m.cols.map(() => 0);
+  m.siteIds.forEach(id => {
+    const vals = sumRow(m.site[id]); vals.forEach((v, i) => genbaTot[i] += v);
+    body += tr(siteLabelHtml(id), vals, id ? 'click' : '', id ? ` data-site="${esc(id)}" title="この現場の担当者 × 月を開く"` : '');
+  });
+  body += tr(`現場 計（${m.siteIds.length} 現場）`, genbaTot, 'sub');
+  if (m.kubunKeys.length) {
+    const all = genbaTot.slice();
+    m.kubunKeys.forEach(k => { const vals = sumRow(m.kubun[k]); vals.forEach((v, i) => all[i] += v); body += tr(`［${esc(k)}］`, vals, 'kubun'); });
+    body += tr('総計（入力済み）', all, 'grand');
+  }
+  $('m-table').innerHTML = `<table><thead><tr><th class="sticky">現場（現場コード）</th>${th}<th class="num tot">合計</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+function monthCsv(){
+  const m = monthData();
+  const lines = [['現場', '現場コード', ...m.cols.map(e => nameOf(STAFF[e])), '合計']];
+  const genbaTot = m.cols.map(() => 0);
+  m.siteIds.forEach(id => {
+    const vals = m.cols.map(e => m.site[id][e] || 0); vals.forEach((v, i) => genbaTot[i] += v);
+    lines.push([siteName(id), siteCodes(id), ...vals, vals.reduce((a, b) => a + b, 0)]);
+  });
+  lines.push(['現場 計', '', ...genbaTot, genbaTot.reduce((a, b) => a + b, 0)]);
+  m.kubunKeys.forEach(k => { const vals = m.cols.map(e => m.kubun[k][e] || 0); lines.push([`［${k}］`, '', ...vals, vals.reduce((a, b) => a + b, 0)]); });
+  return { lines, name: `人工集計_月別_${mYm.replace('-', '')}.csv` };
+}
+
+// =====================================================================
+// ② 現場別（担当者 × 月）
+// =====================================================================
+function fillSiteSelect(){
+  const totals = {};
+  D.rows.forEach(r => { if (r.type === '現場') totals[r.site || ''] = (totals[r.site || ''] || 0) + r.days; });
+  const ids = Object.keys(totals).sort((a, b) => siteSortKey(a).localeCompare(siteSortKey(b), 'ja'));
+  $('s-site').innerHTML = `<option value="">― 現場の一覧（全現場）―</option>` +
+    ids.map(id => `<option value="${esc(id)}">${esc(siteLabelText(id))}　${fmt(totals[id])}日</option>`).join('');
+  $('s-site').value = ids.includes(sSite) ? sSite : '';
+  const opts = YMS.map(y => `<option value="${y}">${ymLabel(y)}</option>`).join('');
+  $('s-from').innerHTML = opts; $('s-to').innerHTML = opts;
+  if (!sFrom || !YMS.includes(sFrom)) sFrom = YMS[0];
+  if (!sTo || !YMS.includes(sTo)) sTo = YMS[YMS.length - 1];
+  $('s-from').value = sFrom || ''; $('s-to').value = sTo || '';
+}
+function inRange(ym){ return (!sFrom || ym >= sFrom) && (!sTo || ym <= sTo); }
+function rangeText(){ return sFrom && sTo ? (sFrom === YMS[0] && sTo === YMS[YMS.length - 1] ? `全期間（${ymLabel(sFrom)}〜${ymLabel(sTo)}）` : `${ymLabel(sFrom)}〜${ymLabel(sTo)}`) : ''; }
+
+function siteListData(){
+  const q = $('s-q').value.trim();
+  const by = {};
+  D.rows.forEach(r => {
+    if (r.type !== '現場' || !inRange(r.ym)) return;
+    const id = r.site || ''; if (!siteMatch(id, q)) return;
+    const o = by[id] = by[id] || { id, days: 0, emps: new Set(), first: r.ym, last: r.ym, months: {} };
+    o.days += r.days; o.emps.add(r.emp); if (r.ym < o.first) o.first = r.ym; if (r.ym > o.last) o.last = r.ym;
+    o.months[r.ym] = (o.months[r.ym] || 0) + r.days;
+  });
+  return Object.values(by).sort((a, b) => siteSortKey(a.id).localeCompare(siteSortKey(b.id), 'ja'));
+}
+function siteDetailData(){
+  const months = ymRange(sFrom, sTo);
+  const by = {};
+  D.rows.forEach(r => {
+    if (r.type !== '現場' || (r.site || '') !== sSite || !inRange(r.ym)) return;
+    (by[r.emp] = by[r.emp] || {})[r.ym] = (by[r.emp][r.ym] || 0) + r.days;
+  });
+  const emps = Object.keys(by).sort(staffSort);
+  return { months, by, emps };
+}
+function renderSite(){
+  $('s-list-ctl').classList.toggle('hidden', !!sSite);
+  const months = ymRange(sFrom, sTo);
+  if (!sSite) {
+    // 全現場の一覧（現場 × 月）
+    const list = siteListData();
+    const tot = list.reduce((a, o) => a + o.days, 0);
+    $('s-head').innerHTML = `<div class="card"><h2>現場の一覧</h2><div class="info">${esc(rangeText())}<span class="no-print">。現場名をタップすると、担当者 × 月の内訳を開きます。</span></div>
+      <div class="kpis"><span>現場 <b>${list.length}</b></span><span>人工 計 <b>${fmt(tot)}</b> 日</span></div></div>`;
+    $('s-phead').textContent = `人工集計　現場の一覧（現場 × 月、日）　${rangeText()}　印刷 ${new Date().toLocaleString('ja-JP')}`;
+    if (!list.length) { $('s-table').innerHTML = '<div class="empty">条件に合う現場がありません。</div>'; $('s-note').textContent = ''; return; }
+    const colTot = months.map(() => 0);
+    const body = list.map(o => {
+      const vals = months.map((m, i) => { const v = o.months[m] || 0; colTot[i] += v; return v; });
+      return `<tr class="click" data-site="${esc(o.id)}"><td class="sticky">${siteLabelHtml(o.id)}</td><td class="num">${o.emps.size}</td>${vals.map(v => `<td class="num">${cell(v)}</td>`).join('')}<td class="num tot">${fmt(o.days)}</td></tr>`;
+    }).join('');
+    $('s-table').innerHTML = `<table><thead><tr><th class="sticky">現場（現場コード）</th><th class="num">人数</th>${months.map(m => `<th class="num">${ymShort(m)}</th>`).join('')}<th class="num tot">合計</th></tr></thead>
+      <tbody>${body}<tr class="grand"><td class="sticky">合計（${list.length} 現場）</td><td class="num"></td>${colTot.map(v => `<td class="num">${fmt(v)}</td>`).join('')}<td class="num tot">${fmt(tot)}</td></tr></tbody></table>`;
+    $('s-note').textContent = '人数＝期間内にその現場の予定がある担当者の数。数字は日数（1コマ＝0.5日）。';
+    return;
+  }
+  // 1現場の 担当者 × 月
+  const d = siteDetailData();
+  const s = SITES[sSite] || {};
+  const tot = d.emps.reduce((a, e) => a + Object.values(d.by[e]).reduce((x, y) => x + y, 0), 0);
+  const allMonths = D.rows.filter(r => r.type === '現場' && (r.site || '') === sSite).map(r => r.ym).sort();
+  const period = s.start || s.end ? `工期 ${s.start || '?'} 〜 ${s.end || '?'}` : '工期 未登録';
+  const status = s.status ? `<span class="badge ${s.status === '完了' ? 'done' : ''}">${esc(s.status)}</span>` : '';
+  $('s-head').innerHTML = `<div class="card"><h2>${esc(siteName(sSite))}${status}</h2>
+    <div class="info">現場コード ${esc(siteCodes(sSite) || 'なし')}／${esc(period)}／予定の入力がある月 ${allMonths.length ? ymLabel(allMonths[0]) + '〜' + ymLabel(allMonths[allMonths.length - 1]) : 'なし'}</div>
+    <div class="kpis"><span>期間 <b style="font-size:14px">${esc(rangeText())}</b></span><span>担当者 <b>${d.emps.length}</b> 名</span><span>人工 計 <b>${fmt(tot)}</b> 日</span></div>
+    <div class="no-print" style="margin-top:8px"><button class="mbtn" id="s-back">◀ 現場の一覧へ</button></div></div>`;
+  $('s-back').onclick = () => { sSite = ''; $('s-site').value = ''; renderSite(); };
+  $('s-phead').textContent = `人工集計　${siteLabelText(sSite)}　担当者 × 月（日）　${rangeText()}　印刷 ${new Date().toLocaleString('ja-JP')}`;
+  if (!d.emps.length) { $('s-table').innerHTML = '<div class="empty">この期間に、この現場の予定はありません。</div>'; $('s-note').textContent = ''; return; }
+  const colTot = d.months.map(() => 0);
+  const body = d.emps.map(e => {
+    const vals = d.months.map((m, i) => { const v = d.by[e][m] || 0; colTot[i] += v; return v; });
+    const st = STAFF[e];
+    return `<tr><td class="sticky">${esc(nameOf(st))}${st && !st.listed ? '<span class="badge" title="予定入力の担当者一覧から外れている人（過去の予定は集計に入ります）">対象外</span>' : ''}</td>${vals.map(v => `<td class="num">${cell(v)}</td>`).join('')}<td class="num tot">${fmt(vals.reduce((a, b) => a + b, 0))}</td></tr>`;
+  }).join('');
+  $('s-table').innerHTML = `<table><thead><tr><th class="sticky">担当者</th>${d.months.map(m => `<th class="num">${ymShort(m)}</th>`).join('')}<th class="num tot">合計</th></tr></thead>
+    <tbody>${body}<tr class="grand"><td class="sticky">合計（${d.emps.length} 名）</td>${colTot.map(v => `<td class="num">${fmt(v)}</td>`).join('')}<td class="num tot">${fmt(tot)}</td></tr></tbody></table>`;
+  $('s-note').textContent = '数字は日数（1コマ＝0.5日）。現場コードが複数ある現場は、現場単位の合計です。';
+}
+function siteCsv(){
+  const months = ymRange(sFrom, sTo);
+  const tag = `${(sFrom || '').replace('-', '')}-${(sTo || '').replace('-', '')}`;
+  if (!sSite) {
+    const list = siteListData();
+    const lines = [['現場', '現場コード', '人数', ...months.map(ymLabel), '合計']];
+    list.forEach(o => lines.push([siteName(o.id), siteCodes(o.id), o.emps.size, ...months.map(m => o.months[m] || 0), o.days]));
+    return { lines, name: `人工集計_現場一覧_${tag}.csv` };
+  }
+  const d = siteDetailData();
+  const lines = [['現場', '現場コード', '担当者', ...d.months.map(ymLabel), '合計']];
+  d.emps.forEach(e => { const vals = d.months.map(m => d.by[e][m] || 0); lines.push([siteName(sSite), siteCodes(sSite), nameOf(STAFF[e]), ...vals, vals.reduce((a, b) => a + b, 0)]); });
+  return { lines, name: `人工集計_${(siteCodes(sSite) || 'コードなし').replace(/・/g, '_')}_${tag}.csv` };
+}
+
+// =====================================================================
+// 画面の切替・操作
+// =====================================================================
+function setView(v){
+  view = v;
+  document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.view === v));
+  $('v-month').classList.toggle('hidden', v !== 'month');
+  $('v-site').classList.toggle('hidden', v !== 'site');
+  render();
+}
+function render(){ if (view === 'month') renderMonth(); else renderSite(); }
+function openSite(id){ sSite = id; $('s-site').value = id; setView('site'); window.scrollTo(0, 0); }
+
+document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+$('m-prev').addEventListener('click', () => { mYm = ymAdd(mYm, -1); renderMonth(); });
+$('m-next').addEventListener('click', () => { mYm = ymAdd(mYm, 1); renderMonth(); });
+$('m-q').addEventListener('input', renderMonth);
+$('m-kubun').addEventListener('change', renderMonth);
+$('m-table').addEventListener('click', e => { const tr = e.target.closest('tr[data-site]'); if (tr) openSite(tr.dataset.site); });
+$('s-table').addEventListener('click', e => { const tr = e.target.closest('tr[data-site]'); if (tr) { sSite = tr.dataset.site; $('s-site').value = sSite; renderSite(); window.scrollTo(0, 0); } });
+$('s-site').addEventListener('change', () => { sSite = $('s-site').value; renderSite(); });
+$('s-q').addEventListener('input', renderSite);
+$('s-from').addEventListener('change', () => { sFrom = $('s-from').value; if (sTo < sFrom) { sTo = sFrom; $('s-to').value = sTo; } renderSite(); });
+$('s-to').addEventListener('change', () => { sTo = $('s-to').value; if (sFrom > sTo) { sFrom = sTo; $('s-from').value = sFrom; } renderSite(); });
+$('s-all').addEventListener('click', () => { sFrom = YMS[0]; sTo = YMS[YMS.length - 1]; $('s-from').value = sFrom; $('s-to').value = sTo; renderSite(); });
+
+$('csv').addEventListener('click', () => {
+  if (!D) return;
+  const { lines, name } = view === 'month' ? monthCsv() : siteCsv();
+  if (lines.length <= 1) { toast('出力するデータがありません'); return; }
+  const q = v => typeof v === 'number' ? String(v) : '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const blob = new Blob(['﻿' + lines.map(l => l.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$('print').addEventListener('click', () => window.print());
+$('logout').addEventListener('click', () => { setKey(null); location.reload(); });
+$('reload').addEventListener('click', async () => {
+  const key = getKey(); if (!key) return location.reload();
+  $('reload').disabled = true;
+  try { prepare(await load(key)); fillSiteSelect(); render(); toast('最新のデータを読み込みました'); }
+  catch (e) { if (isKeyError(e)) { setKey(null); location.reload(); } else toast('読み込めませんでした: ' + (e.message || e)); }
+  $('reload').disabled = false;
+});
+
+function isKeyError(err){ return /認証コード/.test(err && err.message || '') || (err && err.code === '28000'); }
+function start(){
+  $('gate').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  const now = thisYm();
+  mYm = YMS.includes(now) ? now : (YMS[YMS.length - 1] || now);
+  fillSiteSelect();
+  render();
+}
+$('gate-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const key = $('gate-key').value.trim();
+  if (!key) { $('gate-err').textContent = '認証コードを入力してください。'; return; }
+  $('gate-btn').disabled = true;
+  $('gate-err').textContent = '確認しています…';
+  try {
+    prepare(await load(key));
+    setKey(key, $('gate-remember').checked);
+    $('gate-key').value = '';
+    $('gate-err').textContent = '';
+    start();
+  } catch (err) {
+    $('gate-err').textContent = isKeyError(err) ? '認証コードが違います。' : 'データを読み込めませんでした: ' + (err.message || err);
+  }
+  $('gate-btn').disabled = false;
+});
+
+// 覚えている認証コードがあれば自動で開く
+(async () => {
+  const key = getKey();
+  if (!key) { $('gate-key').focus(); return; }
+  $('gate-err').textContent = '確認しています…';
+  try { prepare(await load(key)); $('gate-err').textContent = ''; start(); }
+  catch (err) {
+    if (isKeyError(err)) { setKey(null); $('gate-err').textContent = '認証コードが変わったか、使えなくなりました。もう一度入力してください。'; }
+    else $('gate-err').textContent = 'データを読み込めませんでした: ' + (err.message || err);
+  }
+})();
+</script>
+</body>
+</html>
