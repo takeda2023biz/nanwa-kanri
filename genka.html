@@ -112,6 +112,7 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
 .msgs .e{color:#A32D2D;}
 .msgs .w{color:#8a6100;}
 .print-only{display:none;}
+body.printing-all #print-all{display:block;}
 @media (max-width:640px){
   .main{padding:10px 8px 40px;}
   .sticky{white-space:normal;min-width:150px;max-width:170px;font-size:12px;line-height:1.4;}
@@ -137,6 +138,8 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
   thead{display:table-header-group;}
   .ledger{border:none;padding:0;margin:0;break-after:page;}
   .ledger:last-child{break-after:auto;}
+  body.printing-all #app{display:none!important;}
+  body.printing-all #print-all{display:block!important;}
   .lg-sum td{padding:2px 8px;}
 }
 </style>
@@ -192,6 +195,8 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
           <option value="none">kintone にない</option>
         </select>
         <label class="opt"><input type="checkbox" id="l-moved"> 集計月に原価が出た現場だけ</label>
+        <span class="spacer"></span>
+        <button class="mbtn" id="l-printall" title="いま一覧に表示されている現場の台帳を、1現場ずつ改ページして印刷します（PDF に保存も可）">表示中の現場の台帳を印刷（<span id="l-count">0</span>件）</button>
       </div>
       <div class="print-only" id="l-phead"></div>
       <div class="tbl-wrap" id="l-table"></div>
@@ -208,7 +213,6 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
           <option value="ledger">並び：月 → 科目（これまでの台帳と同じ）</option>
           <option value="date">並び：日付順</option>
         </select>
-        <button class="mbtn" id="g-printall" title="一覧で絞り込んだ現場すべての台帳を印刷します（1現場1ページ〜）">絞り込んだ現場の台帳をまとめて印刷</button>
       </div>
       <div id="g-body"></div>
     </section>
@@ -231,6 +235,7 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
   </div>
 </div>
 
+<div id="print-all" class="hidden"></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -393,6 +398,8 @@ function renderList(){
       + KINDS.map(k => `<div>未成(${k})<b>${yen(sum(s => s.k[k]))}</b></div>`).join('')
     : '<div>まだデータがありません。</div>';
   $('l-phead').innerHTML = `<b>現場別 原価一覧</b>　${S.asof ? ymLabel(S.asof) + 'まで' : ''}　印刷 ${new Date().toLocaleString('ja-JP')}`;
+  $('l-count').textContent = list.length;
+  $('l-printall').disabled = !list.length || !S.asof;
   if (!list.length) { $('l-table').innerHTML = `<div class="empty">${S.rows.length ? '該当する現場がありません。' : 'まだ CSV が取り込まれていません。'}</div>`; return; }
   const arrow = k => S.sortKey === k ? (S.sortDir > 0 ? ' ▲' : ' ▼') : '';
   let h = '<table><thead><tr>' + LIST_COLS.map(c => `<th class="sort ${c.num ? 'num' : ''} ${c.sticky ? 'sticky' : ''} ${c.tot ? 'tot' : ''}" data-k="${c.key}">${c.label}${arrow(c.key)}</th>`).join('') + '</tr></thead><tbody>';
@@ -472,13 +479,17 @@ function stepSite(d){
 }
 $('g-prev').addEventListener('click', () => stepSite(-1));
 $('g-next').addEventListener('click', () => stepSite(1));
-$('g-printall').addEventListener('click', () => {
+$('l-printall').addEventListener('click', () => {
   const list = filteredSites();
-  if (!list.length) return;
+  if (!list.length || !S.asof) return;
   if (list.length > 60 && !confirm(`${list.length} 現場分を印刷します。よろしいですか？`)) return;
-  const keep = $('g-body').innerHTML;
-  $('g-body').innerHTML = list.map(s => ledgerHtml(s, $('g-order').value)).join('');
-  setTimeout(() => { window.print(); $('g-body').innerHTML = keep; }, 50);
+  const pa = $('print-all');
+  pa.innerHTML = list.map(s => ledgerHtml(s, $('g-order').value)).join('');
+  pa.classList.remove('hidden');
+  document.body.classList.add('printing-all');
+  const done = () => { document.body.classList.remove('printing-all'); pa.classList.add('hidden'); pa.innerHTML = ''; window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => { window.print(); setTimeout(() => { if (document.body.classList.contains('printing-all')) done(); }, 1000); }, 50);
 });
 
 // =====================================================================
