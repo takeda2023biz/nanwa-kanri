@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ソフトアカウント一覧（暫定） | ナンワ 管理本部</title>
+<meta name="robots" content="noindex,nofollow">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{
+  --bg:#f5f5f3; --paper:#fff; --fg:#1a1a1a; --muted:#777; --line:#e0dfd8; --head:#f0efea;
+  --accent:#1a2d5a; --accent-fg:#fff; --danger:#a32d2d; --warn:#b26a00; --ok:#2f7a4f;
+  --font:'Hiragino Kaku Gothic ProN','Hiragino Sans','Yu Gothic','Meiryo',sans-serif;
+  --mono:ui-monospace,'SFMono-Regular',Menlo,Consolas,monospace; --r:6px;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:13px;line-height:1.5}
+button,input,select{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.topbar{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--paper);border-bottom:1px solid var(--line)}
+.topbar-title{font-size:16px;font-weight:700}
+.topbar-sub{font-size:11px;color:var(--muted)}
+.topbar .sp{margin-left:auto}
+.user-chip{font-size:12px;color:#555}
+a.link{color:var(--accent);font-size:12px;text-decoration:none}
+.btn{border:1px solid var(--line);background:var(--paper);border-radius:var(--r);padding:5px 12px;cursor:pointer}
+.btn:hover{border-color:#bbb}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:700}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:10px 16px}
+.toolbar input[type=search]{width:220px;padding:5px 8px;border:1px solid var(--line);border-radius:var(--r);background:var(--paper)}
+.toolbar select{padding:5px 6px;border:1px solid var(--line);border-radius:var(--r);background:var(--paper)}
+.toolbar label.chk{display:flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+.count{color:var(--muted);font-size:12px;margin-left:auto}
+.summary{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 8px}
+.summary .s{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);padding:6px 10px;font-size:12px}
+.summary .s b{font-size:15px;margin-left:4px}
+.wrap{margin:0 16px 16px;overflow:auto;max-height:calc(100vh - 210px);border:1px solid var(--line);border-radius:var(--r);background:var(--paper)}
+table{border-collapse:separate;border-spacing:0;min-width:100%}
+th,td{padding:6px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;white-space:nowrap}
+th{background:var(--head);font-size:12px;font-weight:700;position:sticky;top:0;z-index:2;cursor:pointer;user-select:none}
+th .sv{display:block;font-weight:400;font-size:10px;color:var(--muted)}
+th.sorted::after{content:" ▲";font-size:10px;color:var(--muted)}
+th.sorted.desc::after{content:" ▼"}
+tr:hover td{background:#fafaf7}
+td.nm{font-weight:700}
+td.nm .yomi{display:block;font-weight:400;font-size:10px;color:var(--muted)}
+.mono{font-family:var(--mono);font-size:12px}
+.svc .id{font-family:var(--mono);font-size:12px}
+.svc .nt{display:block;font-size:11px;color:var(--muted)}
+.none{color:#bbb}
+.tag{display:inline-block;font-size:10px;border-radius:3px;padding:0 5px;margin-left:4px;vertical-align:1px;font-weight:400}
+.tag.left{background:#f6e3e3;color:var(--danger)}
+.tag.hidden{background:#eee;color:#666}
+.tag.warn{background:#fdf0dc;color:var(--warn)}
+.foot{padding:0 16px 24px;font-size:11px;color:var(--muted)}
+.login{max-width:360px;margin:60px auto;background:var(--paper);border:1px solid var(--line);border-radius:10px;padding:24px}
+.login h2{margin:0 0 6px;font-size:18px}
+.login .hint{font-size:12px;color:var(--muted);margin:0 0 16px}
+.field{margin-bottom:12px}
+.field label{display:block;font-size:12px;margin-bottom:3px}
+.field input{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:var(--r)}
+.err{color:var(--danger);font-size:12px}
+.login .btn{width:100%;padding:8px}
+.msg{padding:40px 16px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+
+<div id="loginView" hidden>
+  <form class="login" id="loginForm">
+    <h2>ソフトアカウント一覧</h2>
+    <p class="hint">管理システム（index.html）と同じメールアドレス・パスワードでログインしてください。権限が「full」の方のみ利用できます。</p>
+    <div class="field"><label for="li-email">メールアドレス</label><input id="li-email" type="email" autocomplete="username"></div>
+    <div class="field"><label for="li-pw">パスワード</label><input id="li-pw" type="password" autocomplete="current-password"></div>
+    <p class="err" id="loginErr" hidden></p>
+    <button class="btn primary" type="submit">ログイン</button>
+  </form>
+</div>
+
+<div id="noticeView" hidden>
+  <div class="login"><h2>ソフトアカウント一覧</h2><p class="hint" id="noticeMsg"></p>
+  <a class="btn" href="index.html" style="display:block;text-align:center;text-decoration:none">管理システムへ戻る</a></div>
+</div>
+
+<div id="appView" hidden>
+  <div class="topbar">
+    <div>
+      <div class="topbar-title">ソフトアカウント一覧 <span style="font-size:11px;font-weight:400;color:var(--muted)">（暫定・閲覧のみ）</span></div>
+      <div class="topbar-sub" id="loadedAt"></div>
+    </div>
+    <span class="sp"></span>
+    <span class="user-chip" id="userChip"></span>
+    <a class="link" href="index.html">管理システムへ</a>
+    <button class="btn" id="logoutBtn" type="button">ログアウト</button>
+  </div>
+
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="氏名・読み・ログインIDで検索">
+    <select id="honbu"><option value="">すべての本部</option></select>
+    <select id="lack"><option value="">すべて</option></select>
+    <label class="chk"><input type="checkbox" id="showLeft">退職者も表示</label>
+    <label class="chk"><input type="checkbox" id="showHidden">表示対象外も表示</label>
+    <button class="btn" id="reloadBtn" type="button">再読み込み</button>
+    <button class="btn" id="csvBtn" type="button">CSV出力</button>
+    <span class="count" id="count"></span>
+  </div>
+  <div class="summary" id="summary"></div>
+  <div class="wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+  <div class="foot">
+    ・アカウント情報は public.accounts を表示しています（M365：2026-12-14 時点の一覧、サイボウズ：2026-12-15 時点の管理画面から登録）。パスワードはこの画面には表示しません。<br>
+    ・個別のパスワードの確認は「アカウント情報照会」（myaccount.html）の管理者モードを使ってください。登録・変更はこの画面ではできません。
+  </div>
+</div>
+
+<script>
+const SUPABASE_URL='https://cicxvcjnvkynhukbnrns.supabase.co';
+const SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNpY3h2Y2pudmt5bmh1a2Jucm5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwNjI4ODYsImV4cCI6MjA5MTYzODg4Nn0.MQs-YYzLJ-gEgvgY7vyw2NGwzqc76TLWIq08GDK8sMQ';
+const sb=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const HONBU_ORDER=['管理本部','建設事業本部','建設資材事業本部','エネルギー事業本部','環境衛生事業本部','衛生管理部','県営住宅管理室'];
+const SVC_ORDER=['Microsoft 365','サイボウズ Office'];
+const S={emps:[],services:[],byEmp:new Map(),sort:{key:'yomi',desc:false},today:''};
+
+// 備考を一覧向けに短くする（「（… 時点）」と「ライセンス: 」を省く）
+function shortNote(n){
+  if(!n)return'';
+  return String(n).replace(/（[^）]*時点）/g,'').replace(/^ライセンス:\s*/,'').replace(/^サイボウズ ユーザーID \d+／/,'').trim();
+}
+function isLeft(e){return !!(e.leave_date && e.leave_date < S.today);}
+function jstToday(){const d=new Date(Date.now()+9*3600e3);return d.toISOString().slice(0,10);}
+
+async function loadAll(){
+  $("#tbl tbody").innerHTML='<tr><td class="msg" colspan="9">読み込み中...</td></tr>';
+  const [eRes,aRes]=await Promise.all([
+    sb.from('employees').select('id,name,yomi,honbu,dept,role,email,is_listed,leave_date').order('yomi'),
+    sb.from('accounts').select('employee_id,service_name,login_id,note,updated_at')
+  ]);
+  if(eRes.error||aRes.error){
+    $("#tbl tbody").innerHTML='<tr><td class="msg" colspan="9">読み込みに失敗しました：'+esc((eRes.error||aRes.error).message)+'</td></tr>';return;
+  }
+  S.today=jstToday();
+  S.emps=eRes.data;
+  S.byEmp=new Map();
+  const svcSet=new Set();
+  for(const a of aRes.data){
+    svcSet.add(a.service_name);
+    if(!S.byEmp.has(a.employee_id))S.byEmp.set(a.employee_id,{});
+    const m=S.byEmp.get(a.employee_id);
+    (m[a.service_name]=m[a.service_name]||[]).push(a);
+  }
+  S.services=[...svcSet].sort((x,y)=>{const ix=SVC_ORDER.indexOf(x),iy=SVC_ORDER.indexOf(y);return (ix<0?99:ix)-(iy<0?99:iy)||x.localeCompare(y,'ja');});
+  S.unlinked=aRes.data.filter(a=>!a.employee_id).length;
+  // 本部の選択肢
+  const hs=[...new Set(S.emps.map(e=>e.honbu).filter(Boolean))].sort((a,b)=>{const ia=HONBU_ORDER.indexOf(a),ib=HONBU_ORDER.indexOf(b);return (ia<0?99:ia)-(ib<0?99:ib);});
+  const hSel=$("#honbu"),cur=hSel.value;
+  hSel.innerHTML='<option value="">すべての本部</option>'+hs.map(h=>`<option>${esc(h)}</option>`).join('');hSel.value=cur;
+  const lSel=$("#lack"),lc=lSel.value;
+  lSel.innerHTML='<option value="">アカウント：すべて</option><option value="__none">アカウントが1つも無い人</option>'+
+    S.services.map(s=>`<option value="${esc(s)}">${esc(s)} が無い人</option>`).join('')+
+    S.services.map(s=>`<option value="has:${esc(s)}">${esc(s)} がある人</option>`).join('');
+  lSel.value=lc;
+  const t=new Date();$("#loadedAt").textContent=`読込 ${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}　社員 ${S.emps.length}人・アカウント ${aRes.data.length}件`;
+  render();
+}
+
+function filtered(){
+  const q=$("#q").value.trim().toLowerCase().replace(/\s+/g,'');
+  const h=$("#honbu").value, lack=$("#lack").value, showLeft=$("#showLeft").checked, showHidden=$("#showHidden").checked;
+  return S.emps.filter(e=>{
+    if(!showHidden && e.is_listed===false)return false;
+    if(!showLeft && isLeft(e))return false;
+    if(h && e.honbu!==h)return false;
+    const acc=S.byEmp.get(e.id)||{};
+    if(lack==='__none' && Object.keys(acc).length)return false;
+    if(lack && lack!=='__none'){
+      if(lack.startsWith('has:')){if(!acc[lack.slice(4)])return false;}
+      else if(acc[lack])return false;
+    }
+    if(q){
+      const hay=[e.name,e.yomi,e.email,...Object.values(acc).flat().map(a=>a.login_id)].join(' ').toLowerCase().replace(/\s+/g,'');
+      if(!hay.includes(q))return false;
+    }
+    return true;
+  });
+}
+
+function sortKey(e,key){
+  if(key==='honbu'){const i=HONBU_ORDER.indexOf(e.honbu);return String(i<0?99:i).padStart(2,'0')+(e.dept||'')+(e.yomi||'');}
+  if(key.startsWith('svc:')){const a=(S.byEmp.get(e.id)||{})[key.slice(4)];return a?(a[0].login_id||''):'￿';}
+  return e[key]||'￿';
+}
+
+function render(){
+  const rows=filtered();
+  const {key,desc}=S.sort;
+  rows.sort((a,b)=>{const x=sortKey(a,key),y=sortKey(b,key);return (x<y?-1:x>y?1:0)*(desc?-1:1);});
+  const cols=[{k:'yomi',t:'氏名'},{k:'honbu',t:'本部 / 部署'},...S.services.map(s=>({k:'svc:'+s,t:s,sv:s==='Microsoft 365'?'ログインID ／ ライセンス':s==='サイボウズ Office'?'ログイン名 ／ 状態':'ログインID ／ 備考'}))];
+  $("#tbl thead").innerHTML='<tr>'+cols.map(c=>`<th data-k="${esc(c.k)}" class="${key===c.k?'sorted'+(desc?' desc':''):''}">${esc(c.t)}${c.sv?`<span class="sv">${esc(c.sv)}</span>`:''}</th>`).join('')+'</tr>';
+  $("#tbl thead").querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>{
+    const k=th.dataset.k;S.sort=S.sort.key===k?{key:k,desc:!S.sort.desc}:{key:k,desc:false};render();
+  }));
+  const tb=$("#tbl tbody");
+  if(!rows.length){tb.innerHTML=`<tr><td class="msg" colspan="${cols.length}">該当する社員はいません</td></tr>`;}
+  else tb.innerHTML=rows.map(e=>{
+    const acc=S.byEmp.get(e.id)||{};
+    const tags=(isLeft(e)?`<span class="tag left">退職 ${esc(e.leave_date)}</span>`:(e.leave_date?`<span class="tag warn">退職予定 ${esc(e.leave_date)}</span>`:''))+(e.is_listed===false?'<span class="tag hidden">表示対象外</span>':'');
+    const svcCells=S.services.map(s=>{
+      const list=acc[s];
+      if(!list)return '<td class="svc"><span class="none">—</span></td>';
+      return '<td class="svc">'+list.map(a=>{
+        const nt=shortNote(a.note);
+        const warn=(isLeft(e)&&s==='Microsoft 365'&&nt&&!/ライセンスなし/.test(nt))?'<span class="tag warn">要確認</span>':'';
+        return `<span class="id">${esc(a.login_id||'（IDなし）')}</span>${warn}${nt?`<span class="nt">${esc(nt)}</span>`:''}`;
+      }).join('<br>')+'</td>';
+    }).join('');
+    return `<tr><td class="nm">${esc(e.name)}${tags}<span class="yomi">${esc(e.yomi||'')}</span></td><td>${esc(e.honbu||'')}<span class="nt" style="display:block;font-size:11px;color:var(--muted)">${esc(e.dept||'')}${e.role?' ・ '+esc(e.role):''}</span></td>${svcCells}</tr>`;
+  }).join('');
+  $("#count").textContent=`${rows.length} 人表示`;
+  // 集計（表示中の人について）
+  const sum=S.services.map(s=>{const n=rows.filter(e=>(S.byEmp.get(e.id)||{})[s]).length;return `<div class="s">${esc(s)}<b>${n}</b> / ${rows.length}</div>`;});
+  const none=rows.filter(e=>!S.byEmp.has(e.id)).length;
+  sum.push(`<div class="s">アカウントなし<b>${none}</b></div>`);
+  if(S.unlinked)sum.push(`<div class="s">社員に未ひも付けのアカウント<b>${S.unlinked}</b></div>`);
+  $("#summary").innerHTML=sum.join('');
+  S.lastRows=rows;
+}
+
+function csvCell(v){v=String(v??'');return /[",\r\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}
+function exportCsv(){
+  const rows=S.lastRows||[];
+  const head=['氏名','読み','本部','部署','役職','退職日','表示区分'];
+  S.services.forEach(s=>{head.push(s+' ログインID',s+' 備考');});
+  const lines=[head.map(csvCell).join(',')];
+  for(const e of rows){
+    const acc=S.byEmp.get(e.id)||{};
+    const r=[e.name,e.yomi,e.honbu,e.dept,e.role,e.leave_date||'',e.is_listed===false?'対象外':'対象'];
+    S.services.forEach(s=>{const l=acc[s]||[];r.push(l.map(a=>a.login_id||'').join(' / '),l.map(a=>a.note||'').join(' / '));});
+    lines.push(r.map(csvCell).join(','));
+  }
+  const blob=new Blob(['﻿'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+  a.download=`ソフトアカウント一覧_${S.today.replace(/-/g,'')}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+/* ---------- boot ---------- */
+function showLoginErr(m){const e=$("#loginErr");e.textContent=m;e.hidden=false;}
+function showNotice(m){$("#loginView").hidden=true;$("#appView").hidden=true;$("#noticeMsg").textContent=m;$("#noticeView").hidden=false;}
+async function start(session){
+  const{data:role,error}=await sb.rpc('my_system_role');
+  if(error){$("#loginView").hidden=false;showLoginErr('権限を確認できませんでした：'+error.message);return;}
+  if(role!=='full'){showNotice('この画面は権限が「full」の方のみ利用できます。');return;}
+  $("#userChip").textContent=session.user.email;
+  $("#loginView").hidden=true;$("#noticeView").hidden=true;$("#appView").hidden=false;
+  await loadAll();
+}
+$("#loginForm").addEventListener("submit",async e=>{
+  e.preventDefault();$("#loginErr").hidden=true;
+  const email=$("#li-email").value.trim(),pw=$("#li-pw").value;
+  if(!email||!pw){showLoginErr("メールアドレスとパスワードを入力してください");return;}
+  const{data,error}=await sb.auth.signInWithPassword({email,password:pw});
+  if(error){showLoginErr("ログインに失敗しました：メールアドレスまたはパスワードが違います");return;}
+  start(data.session);
+});
+$("#logoutBtn").addEventListener("click",async()=>{await sb.auth.signOut();location.reload();});
+["#q"].forEach(s=>$(s).addEventListener('input',render));
+["#honbu","#lack","#showLeft","#showHidden"].forEach(s=>$(s).addEventListener('change',render));
+$("#reloadBtn").addEventListener('click',loadAll);
+$("#csvBtn").addEventListener('click',exportCsv);
+(async()=>{const{data:{session}}=await sb.auth.getSession();if(!session){$("#loginView").hidden=false;return;}start(session);})();
+</script>
+</body>
+</html>
