@@ -1,0 +1,772 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="robots" content="noindex">
+<title>現場台帳（原価）</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<!--
+  現場台帳（原価）（genka.html） 2026-12-15 試作
+  ・freee の総勘定元帳 CSV（未成工事支出金 材料・外注・経費・労務）を毎月取り込んで貯め、現場ごとの原価台帳を表示する
+  ・認証コードを入れた人だけが見られる。取込は「取込可」の認証コードだけ（DB の関数 kensetsu.genka_data / genka_import、SQL 25）
+  ・一覧: 全現場の科目別原価・受注額・粗利　台帳: 1現場の明細（これまでの Excel の現場台帳と同じ形）
+-->
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+html{-webkit-text-size-adjust:100%;}
+body{font-family:'Hiragino Kaku Gothic ProN','Meiryo',sans-serif;font-size:14px;background:#f5f5f3;color:#1a1a1a;min-height:100vh;}
+button,select,input{font-family:inherit;color:inherit;}
+.hidden{display:none!important;}
+.muted{color:#999;}
+/* 認証コード */
+.gate{max-width:420px;margin:12vh auto 0;padding:28px 24px;background:#fff;border:1px solid #e8e7e0;border-radius:14px;}
+.gate h1{font-size:20px;margin-bottom:8px;}
+.gate p{font-size:13px;color:#555;line-height:1.8;margin-bottom:16px;}
+.gate form{display:flex;flex-direction:column;gap:10px;}
+.gate input[type=password]{height:46px;border:1px solid #d8d7d0;border-radius:10px;padding:0 12px;font-size:17px;}
+.gate .remember{display:flex;align-items:center;gap:8px;font-size:13px;color:#444;}
+.gate .remember input{width:18px;height:18px;}
+.primary{height:42px;border:none;border-radius:10px;background:#185FA5;color:#fff!important;font-size:15px;font-weight:700;cursor:pointer;padding:0 18px;}
+.primary:disabled{opacity:.5;cursor:default;}
+.gate .primary{height:46px;font-size:16px;}
+.gate .err{min-height:20px;margin-top:10px;font-size:13px;color:#A32D2D;}
+/* 上部 */
+.top{background:#fff;border-bottom:1px solid #e0dfd8;position:sticky;top:0;z-index:50;}
+.top-in{max-width:1280px;margin:0 auto;padding:10px 16px;display:flex;flex-direction:column;gap:8px;}
+.row1{display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.title{font-size:16px;font-weight:700;white-space:nowrap;}
+.title small{display:block;font-size:10px;font-weight:400;color:#888;}
+.spacer{flex:1;}
+.mbtn{height:36px;min-width:40px;border:1px solid #d8d7d0;border-radius:8px;background:#fff;font-size:13px;cursor:pointer;padding:0 10px;white-space:nowrap;}
+.mbtn:active{background:#eee;}
+.mbtn:disabled{opacity:.5;}
+.tabs{display:flex;gap:4px;}
+.tab{flex:1;height:40px;border:1px solid #d8d7d0;background:#fff;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;}
+.tab.on{background:#185FA5;border-color:#185FA5;color:#fff;}
+.main{max-width:1280px;margin:0 auto;padding:12px 16px 40px;}
+/* 条件 */
+.ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;}
+.ctl select,.ctl input[type=search]{height:36px;border:1px solid #d8d7d0;border-radius:8px;padding:0 8px;font-size:14px;background:#fff;}
+.ctl input[type=search]{min-width:180px;flex:1;max-width:320px;}
+.ctl label.lbl{font-size:13px;color:#555;}
+.opt{display:flex;align-items:center;gap:6px;font-size:13px;color:#444;cursor:pointer;user-select:none;}
+.opt input{width:18px;height:18px;}
+/* カード・表 */
+.card{background:#fff;border:1px solid #e8e7e0;border-radius:10px;padding:12px 14px;margin-bottom:12px;}
+.card h2{font-size:15px;margin-bottom:6px;}
+.info{font-size:12px;color:#666;line-height:1.7;}
+.warn{background:#FFF8E6;border-color:#F0D68A;}
+.warn ul{margin:4px 0 0 18px;font-size:13px;line-height:1.8;}
+.kpis{display:flex;gap:22px;flex-wrap:wrap;font-size:12px;color:#555;}
+.kpis b{display:block;font-size:19px;color:#1a1a1a;font-variant-numeric:tabular-nums;}
+.tbl-wrap{overflow:auto;max-height:calc(100vh - 250px);border:1px solid #e8e7e0;border-radius:10px;background:#fff;}
+table{border-collapse:separate;border-spacing:0;font-size:13px;min-width:100%;}
+th,td{padding:6px 8px;border-bottom:1px solid #f0efea;border-right:1px solid #f0efea;white-space:nowrap;}
+thead th{position:sticky;top:0;background:#f7f6f2;z-index:2;font-weight:600;font-size:12px;}
+thead th.sort{cursor:pointer;}
+thead th.sort:hover{background:#eeede7;}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;}
+td.neg{color:#A32D2D;}
+.sticky{position:sticky;left:0;background:#fff;z-index:1;max-width:340px;overflow:hidden;text-overflow:ellipsis;}
+thead th.sticky{z-index:3;background:#f7f6f2;}
+tr.grand td{background:#eef3f9;font-weight:700;border-top:2px solid #c9d6e6;}
+tr.grand td.sticky{background:#eef3f9;}
+tr.click{cursor:pointer;}
+tr.click:hover td{background:#f6f9fd;}
+tr.blank td{background:#FFF8E6;}
+td.tot,th.tot{background:#fafaf7;font-weight:700;}
+.code{font-variant-numeric:tabular-nums;}
+.sub{display:block;font-size:11px;color:#888;max-width:340px;overflow:hidden;text-overflow:ellipsis;}
+.badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:9px;background:#eee;color:#555;margin-left:6px;vertical-align:1px;}
+.badge.red{background:#FCEBEB;color:#A32D2D;}
+.badge.green{background:#E1F5EE;color:#0F6E56;}
+.note{font-size:12px;color:#777;line-height:1.7;margin-top:8px;}
+.empty{padding:28px;text-align:center;color:#888;}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99;max-width:90vw;}
+.toast.show{opacity:1;}
+/* 台帳 */
+.ledger{background:#fff;border:1px solid #e8e7e0;border-radius:10px;padding:16px 18px;margin-bottom:14px;}
+.lg-title{font-size:18px;font-weight:700;margin-bottom:2px;}
+.lg-title .code{margin-right:10px;}
+.lg-meta{font-size:12px;color:#666;margin-bottom:12px;line-height:1.7;}
+.lg-sum{display:flex;gap:28px;flex-wrap:wrap;margin-bottom:14px;}
+.lg-sum table{min-width:0;width:auto;border:1px solid #d8d7d0;border-radius:0;}
+.lg-sum td{padding:4px 12px;border-bottom:1px solid #e8e7e0;border-right:none;font-size:13px;}
+.lg-sum td:first-child{color:#444;min-width:88px;}
+.lg-sum td.num{min-width:120px;}
+.lg-sum tr.t td{font-weight:700;border-top:1.5px solid #888;}
+.lg-detail{width:100%;}
+.lg-detail td.memo{white-space:normal;min-width:220px;}
+.lg-detail td.pt{white-space:normal;min-width:120px;max-width:220px;}
+.lg-detail tr.mend td{border-bottom:1.5px solid #bbb;}
+.lg-detail td.mtot{font-weight:700;}
+/* 取込 */
+.drop{border:2px dashed #c9c8c0;border-radius:12px;padding:26px;text-align:center;color:#666;background:#fff;cursor:pointer;line-height:1.8;}
+.drop.over{border-color:#185FA5;background:#f3f7fc;}
+.pv td.ng{color:#A32D2D;font-weight:700;}
+.pv td.ok{color:#0F6E56;font-weight:700;}
+.msgs{font-size:12px;line-height:1.7;margin-top:4px;}
+.msgs .e{color:#A32D2D;}
+.msgs .w{color:#8a6100;}
+.print-only{display:none;}
+@media (max-width:640px){
+  .main{padding:10px 8px 40px;}
+  .sticky{white-space:normal;min-width:150px;max-width:170px;font-size:12px;line-height:1.4;}
+  .row1 .mbtn{height:32px;padding:0 8px;font-size:12px;min-width:0;}
+  .tab{font-size:13px;}
+  .ctl input[type=search]{min-width:0;max-width:none;width:100%;flex:1 1 100%;}
+  .tbl-wrap{max-height:none;}
+  .lg-sum{gap:12px;}
+  .ledger{padding:12px 10px;}
+}
+@media print{
+  @page{size:A4 portrait;margin:10mm;}
+  body{background:#fff;font-size:10.5px;}
+  .top,.ctl,.gate,.no-print,.toast,.card.warn{display:none!important;}
+  .main{max-width:none;padding:0;}
+  .print-only{display:block;}
+  .tbl-wrap{max-height:none;overflow:visible;border:none;}
+  table{font-size:9.5px;border-collapse:collapse;}
+  th,td{padding:2px 5px;border:0.6pt solid #888;}
+  thead th{position:static;background:#eee!important;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+  .sticky{position:static;max-width:none;}
+  tr{break-inside:avoid;}
+  thead{display:table-header-group;}
+  .ledger{border:none;padding:0;margin:0;break-after:page;}
+  .ledger:last-child{break-after:auto;}
+  .lg-sum td{padding:2px 8px;}
+}
+</style>
+</head>
+<body>
+
+<!-- 認証コード -->
+<div class="gate" id="gate">
+  <h1>現場台帳（原価）</h1>
+  <p>freee の総勘定元帳（未成工事支出金）から、現場ごとの原価を集計して表示します。<br>認証コードを入力してください。</p>
+  <form id="gate-form" autocomplete="off">
+    <input id="gate-key" type="password" autocomplete="current-password" placeholder="認証コード" aria-label="認証コード">
+    <label class="remember"><input type="checkbox" id="gate-remember"> この端末で覚える（共用のPCでは外してください）</label>
+    <button class="primary" id="gate-btn" type="submit">表示する</button>
+  </form>
+  <div class="err" id="gate-err"></div>
+</div>
+
+<div id="app" class="hidden">
+  <div class="top">
+    <div class="top-in">
+      <div class="row1">
+        <div class="title">現場台帳（原価）<small id="load-info"></small></div>
+        <span class="spacer"></span>
+        <label class="lbl" for="asof" style="font-size:13px;color:#555">集計月</label>
+        <select id="asof" class="mbtn" aria-label="集計月（この月まで）"></select>
+        <button class="mbtn" id="reload" title="最新のデータを読み込み直します">更新</button>
+        <button class="mbtn" id="xlsx">Excel</button>
+        <button class="mbtn" id="print">印刷</button>
+        <button class="mbtn" id="logout" title="認証コードを消して閉じます">閉じる</button>
+      </div>
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-view="list" role="tab">現場一覧</button>
+        <button class="tab" data-view="ledger" role="tab">現場台帳</button>
+        <button class="tab hidden" data-view="import" role="tab" id="tab-import">CSV取込</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- 一覧 -->
+    <section id="v-list">
+      <div class="card warn hidden" id="l-warn"></div>
+      <div class="card">
+        <div class="kpis" id="l-kpis"></div>
+      </div>
+      <div class="ctl">
+        <input type="search" id="l-q" placeholder="現場名・現場コード・代理人で絞り込み">
+        <select id="l-status" aria-label="状況">
+          <option value="">状況：すべて</option>
+          <option value="active">施工中・精算中</option>
+          <option value="done">完了</option>
+          <option value="none">kintone にない</option>
+        </select>
+        <label class="opt"><input type="checkbox" id="l-moved"> 集計月に原価が出た現場だけ</label>
+      </div>
+      <div class="print-only" id="l-phead"></div>
+      <div class="tbl-wrap" id="l-table"></div>
+      <div class="note no-print">金額は円（税抜）。freee の総勘定元帳の「借方 − 貸方」を、現場（freee のセグメント）ごとに集計しています。受注額は kintone の変更契約額（なければ受注金額）。行を押すとその現場の台帳を開きます。見出しを押すと並べ替えます。</div>
+    </section>
+
+    <!-- 台帳 -->
+    <section id="v-ledger" class="hidden">
+      <div class="ctl">
+        <select id="g-site" aria-label="現場" style="max-width:100%;min-width:240px;flex:1"></select>
+        <button class="mbtn" id="g-prev" aria-label="前の現場">◀</button>
+        <button class="mbtn" id="g-next" aria-label="次の現場">▶</button>
+        <select id="g-order" aria-label="明細の並び">
+          <option value="ledger">並び：月 → 科目（これまでの台帳と同じ）</option>
+          <option value="date">並び：日付順</option>
+        </select>
+        <button class="mbtn" id="g-printall" title="一覧で絞り込んだ現場すべての台帳を印刷します（1現場1ページ〜）">絞り込んだ現場の台帳をまとめて印刷</button>
+      </div>
+      <div id="g-body"></div>
+    </section>
+
+    <!-- 取込 -->
+    <section id="v-import" class="hidden">
+      <div class="card">
+        <h2>freee の総勘定元帳 CSV を取り込む</h2>
+        <div class="info">freee の［総勘定元帳］で 未成工事支出金（材料・外注・経費・労務）を CSV に書き出したファイルを、まとめて選んでください（4つ同時に可）。<br>
+        同じ科目・同じ月をもう一度取り込むと、その月の分を置き換えます（修正があった月は取り込み直してください）。期間が複数月の CSV でも取り込めます。</div>
+      </div>
+      <div class="drop" id="drop">ここに CSV をドロップ<br><span class="muted">または押してファイルを選ぶ</span></div>
+      <input type="file" id="file" accept=".csv,text/csv" multiple class="hidden">
+      <div id="pv" style="margin-top:12px"></div>
+      <div class="card" style="margin-top:12px">
+        <h2>取り込み済み（科目 × 月）</h2>
+        <div class="tbl-wrap" id="hist" style="max-height:none"></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// =====================================================================
+// 設定（予定入力と同じ Supabase）
+// =====================================================================
+const SUPABASE_URL = 'https://cicxvcjnvkynhukbnrns.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNpY3h2Y2pudmt5bmh1a2Jucm5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwNjI4ODYsImV4cCI6MjA5MTYzODg4Nn0.MQs-YYzLJ-gEgvgY7vyw2NGwzqc76TLWIq08GDK8sMQ';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { db: { schema: 'kensetsu' } });
+const KEY_STORE = 'genka_key';
+const KINDS = ['材料', '外注', '経費', '労務'];          // 集計表の並び（これまでの台帳と同じ）
+const DETAIL_ORDER = { '外注': 0, '経費': 1, '材料': 2, '労務': 3 };   // 明細の並び（これまでの台帳と同じ）
+const BLANK = '';   // 現場が空欄
+
+// =====================================================================
+// 共通
+// =====================================================================
+const $ = id => document.getElementById(id);
+function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function yen(v){ return v == null || isNaN(v) ? '' : Math.round(v).toLocaleString('ja-JP'); }
+function numTd(v, cls = ''){ return `<td class="num ${cls} ${v < 0 ? 'neg' : ''}">${yen(v)}</td>`; }
+function pct(v){ return v == null || !isFinite(v) ? '' : (Math.round(v * 1000) / 10).toFixed(1) + '%'; }
+function ymLabel(ym){ const [y, m] = ym.split('-'); return `${y}年${Number(m)}月`; }
+function dateLabel(d){ const [y, m, dd] = d.split('-'); return `${y}/${Number(m)}/${Number(dd)}`; }
+function monthEnd(ym){ const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m, 0)); return d.toISOString().slice(0, 10); }
+function toast(msg, ms = 2600){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), ms); }
+function getKey(){ try { return localStorage.getItem(KEY_STORE) || sessionStorage.getItem(KEY_STORE); } catch(e){ return null; } }
+function setKey(k, remember){
+  try {
+    localStorage.removeItem(KEY_STORE); sessionStorage.removeItem(KEY_STORE);
+    if (k) (remember ? localStorage : sessionStorage).setItem(KEY_STORE, k);
+  } catch(e){}
+}
+function isKeyError(err){ return err && (err.code === '28000' || /認証コード/.test(err.message || '')); }
+
+// =====================================================================
+// データ
+// =====================================================================
+const S = {
+  data: null, label: '', canImport: false,
+  sites: new Map(),     // 現場名 → 情報（code, short, manager, status, contract…）
+  rows: [],             // {site, kind, date, ym, pt, note, amt, ca, seq}
+  months: [],           // データのある月（昇順）
+  asof: null,           // 集計月（この月まで）
+  termStart: null,
+  view: 'list', sortKey: 'code', sortDir: 1,
+  site: null,           // 台帳で表示中の現場名
+  pending: [],          // 取込の確認中ファイル
+};
+
+async function load(key){
+  const { data, error } = await sb.rpc('genka_data', { p_key: key });
+  if (error) throw error;
+  return data;
+}
+
+function prepare(d){
+  S.data = d; S.label = d.label; S.canImport = !!d.can_import; S.termStart = d.term_start || null;
+  S.sites = new Map();
+  for (const s of d.sites || []) S.sites.set(s.name, s);
+  S.rows = (d.rows || []).map(r => ({ site: r[0], kind: r[1], date: r[2], ym: r[2].slice(0, 7), pt: r[3], note: r[4], amt: Number(r[5]), ca: r[6], seq: r[7] }));
+  const ms = new Set(S.rows.map(r => r.ym));
+  for (const i of d.imports || []) ms.add(i.ym);
+  S.months = [...ms].sort();
+  if (!S.asof || !S.months.includes(S.asof)) S.asof = S.months[S.months.length - 1] || null;
+  $('load-info').textContent = `${S.label}　読込 ${new Date(d.generated_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+  $('tab-import').classList.toggle('hidden', !S.canImport);
+  const sel = $('asof');
+  sel.innerHTML = S.months.length ? S.months.slice().reverse().map(m => `<option value="${m}">${ymLabel(m)}まで</option>`).join('') : '<option value="">（データなし）</option>';
+  if (S.asof) sel.value = S.asof;
+}
+
+// 現場ごとの集計（集計月まで）
+function summarize(){
+  const end = S.asof ? monthEnd(S.asof) : '9999-12-31';
+  const ts = S.termStart;
+  const map = new Map();
+  const get = name => {
+    if (!map.has(name)) {
+      const info = S.sites.get(name) || {};
+      map.set(name, { name, info, code: info.code || '', k: { 材料: 0, 外注: 0, 経費: 0, 労務: 0 }, total: 0, prior: Number(info.carry || 0), month: 0, rows: 0 });
+    }
+    return map.get(name);
+  };
+  for (const r of S.rows) {
+    if (r.date > end) continue;
+    const s = get(r.site);
+    if (ts && r.date < ts) { s.prior += r.amt; continue; }
+    s.k[r.kind] += r.amt; s.total += r.amt; s.rows++;
+    if (r.ym === S.asof) s.month += r.amt;
+  }
+  for (const s of map.values()) {
+    s.grand = s.total + s.prior;
+    const c = s.info.revised != null && Number(s.info.revised) !== 0 ? Number(s.info.revised) : (s.info.contract != null ? Number(s.info.contract) : null);
+    s.contract = c;
+    s.profit = c != null ? c - s.grand : null;
+    s.rate = c ? s.profit / c : null;
+    s.display = s.name === BLANK ? '（現場が空欄）' : (s.info.short || s.name);
+  }
+  return [...map.values()];
+}
+
+// =====================================================================
+// 一覧
+// =====================================================================
+const LIST_COLS = [
+  { key: 'code', label: '現場コード' }, { key: 'display', label: '現場名', sticky: true },
+  { key: 'manager', label: '代理人' }, { key: 'status', label: '状況' },
+  { key: '材料', label: '未成(材料)', num: true }, { key: '外注', label: '未成(外注)', num: true },
+  { key: '経費', label: '未成(経費)', num: true }, { key: '労務', label: '未成(労務)', num: true },
+  { key: 'total', label: '合計', num: true, tot: true }, { key: 'prior', label: '前期', num: true },
+  { key: 'grand', label: '総計', num: true, tot: true }, { key: 'month', label: '集計月の原価', num: true },
+  { key: 'contract', label: '受注額', num: true }, { key: 'profit', label: '粗利', num: true }, { key: 'rate', label: '粗利率', num: true },
+];
+function colVal(s, key){
+  if (KINDS.includes(key)) return s.k[key];
+  if (key === 'manager') return s.info.manager || '';
+  if (key === 'status') return s.info.status || '';
+  if (key === 'code') return s.code || (s.name === BLANK ? '\uffff\uffff' : '\uffff');
+  return s[key];
+}
+function filteredSites(){
+  const q = $('l-q').value.trim().toLowerCase();
+  const st = $('l-status').value;
+  const moved = $('l-moved').checked;
+  let list = summarize().filter(s => s.rows > 0 || s.prior !== 0);
+  if (q) list = list.filter(s => [s.code, s.name, s.display, s.info.manager].join(' ').toLowerCase().includes(q));
+  if (st === 'active') list = list.filter(s => ['施工中', '精算中'].includes(s.info.status));
+  if (st === 'done') list = list.filter(s => s.info.status === '完了');
+  if (st === 'none') list = list.filter(s => !s.info.status);
+  if (moved) list = list.filter(s => s.month !== 0);
+  const k = S.sortKey, dir = S.sortDir;
+  list.sort((a, b) => {
+    const x = colVal(a, k), y = colVal(b, k);
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'ja');
+    return (c || String(a.code).localeCompare(String(b.code)) || a.name.localeCompare(b.name, 'ja')) * dir;
+  });
+  return list;
+}
+function renderList(){
+  const all = summarize();
+  const list = filteredSites();
+  // 確認事項
+  const warns = [];
+  const blank = all.find(s => s.name === BLANK);
+  if (blank && blank.month !== 0) warns.push(`現場が空欄の原価が <b>${yen(blank.month)} 円</b> あります（${ymLabel(S.asof)}）。どの現場の台帳にも入りません。freee で現場（セグメント）を付けてから CSV を取り込み直してください。`);
+  else if (blank && blank.total !== 0) warns.push(`現場が空欄の原価が これまでに <b>${yen(blank.total)} 円</b> あります。`);
+  const nocode = all.filter(s => s.name !== BLANK && !s.code && s.rows > 0);
+  if (nocode.length) warns.push(`現場コードが分からない現場が ${nocode.length} 件あります（受注額・粗利が出ません）: ${nocode.slice(0, 6).map(s => esc(s.name)).join('、')}${nocode.length > 6 ? ' ほか' : ''}`);
+  const notImported = S.asof ? KINDS.filter(k => !(S.data.imports || []).some(i => i.kind === k && i.ym === S.asof)) : [];
+  if (S.asof && notImported.length) warns.push(`${ymLabel(S.asof)} の ${notImported.join('・')} はまだ取り込まれていません。`);
+  $('l-warn').innerHTML = warns.length ? `<b>確認事項</b><ul>${warns.map(w => `<li>${w}</li>`).join('')}</ul>` : '';
+  $('l-warn').classList.toggle('hidden', !warns.length);
+  // KPI
+  const sum = f => list.reduce((a, s) => a + (f(s) || 0), 0);
+  const tot = sum(s => s.total), mon = sum(s => s.month);
+  $('l-kpis').innerHTML = S.asof
+    ? `<div>現場数<b>${list.filter(s => s.name !== BLANK).length}</b></div><div>${ymLabel(S.asof)}の原価<b>${yen(mon)}</b></div><div>${ymLabel(S.asof)}までの原価（合計）<b>${yen(tot)}</b></div>`
+      + KINDS.map(k => `<div>未成(${k})<b>${yen(sum(s => s.k[k]))}</b></div>`).join('')
+    : '<div>まだデータがありません。</div>';
+  $('l-phead').innerHTML = `<b>現場別 原価一覧</b>　${S.asof ? ymLabel(S.asof) + 'まで' : ''}　印刷 ${new Date().toLocaleString('ja-JP')}`;
+  if (!list.length) { $('l-table').innerHTML = `<div class="empty">${S.rows.length ? '該当する現場がありません。' : 'まだ CSV が取り込まれていません。'}</div>`; return; }
+  const arrow = k => S.sortKey === k ? (S.sortDir > 0 ? ' ▲' : ' ▼') : '';
+  let h = '<table><thead><tr>' + LIST_COLS.map(c => `<th class="sort ${c.num ? 'num' : ''} ${c.sticky ? 'sticky' : ''} ${c.tot ? 'tot' : ''}" data-k="${c.key}">${c.label}${arrow(c.key)}</th>`).join('') + '</tr></thead><tbody>';
+  for (const s of list) {
+    const blankRow = s.name === BLANK;
+    h += `<tr class="click ${blankRow ? 'blank' : ''}" data-site="${esc(s.name)}">`
+      + `<td class="code">${esc(s.code) || (blankRow ? '' : '<span class="badge red">コードなし</span>')}</td>`
+      + `<td class="sticky" title="${esc(s.name)}">${esc(s.display)}${s.info.short && s.info.short !== s.name ? `<span class="sub">${esc(s.name)}</span>` : ''}</td>`
+      + `<td>${esc(s.info.manager || '')}</td><td>${s.info.status ? `<span class="badge ${s.info.status === '完了' ? 'green' : ''}">${esc(s.info.status)}</span>` : ''}</td>`
+      + KINDS.map(k => numTd(s.k[k])).join('') + numTd(s.total, 'tot') + numTd(s.prior || null) + numTd(s.grand, 'tot') + numTd(s.month || null)
+      + numTd(s.contract) + numTd(s.profit) + `<td class="num ${s.rate < 0 ? 'neg' : ''}">${pct(s.rate)}</td></tr>`;
+  }
+  const c = sum(s => s.contract), p = list.reduce((a, s) => a + (s.contract != null ? s.profit : 0), 0);
+  h += `<tr class="grand"><td></td><td class="sticky">合計（${list.length}件）</td><td></td><td></td>`
+    + KINDS.map(k => numTd(sum(s => s.k[k]))).join('') + numTd(tot, 'tot') + numTd(sum(s => s.prior)) + numTd(sum(s => s.grand), 'tot') + numTd(mon)
+    + numTd(c) + numTd(p) + '<td></td></tr></tbody></table>';
+  $('l-table').innerHTML = h;
+}
+$('l-table').addEventListener('click', e => {
+  const th = e.target.closest('th[data-k]');
+  if (th) { const k = th.dataset.k; if (S.sortKey === k) S.sortDir *= -1; else { S.sortKey = k; S.sortDir = LIST_COLS.find(c => c.key === k).num ? -1 : 1; } renderList(); return; }
+  const tr = e.target.closest('tr[data-site]');
+  if (tr) { S.site = tr.dataset.site; showView('ledger'); }
+});
+['l-q', 'l-status', 'l-moved'].forEach(id => $(id).addEventListener('input', renderList));
+
+// =====================================================================
+// 台帳
+// =====================================================================
+function ledgerHtml(s, order){
+  const end = monthEnd(S.asof);
+  const ts = S.termStart;
+  const rows = S.rows.filter(r => r.site === s.name && r.date <= end && !(ts && r.date < ts));
+  if (order === 'date') rows.sort((a, b) => a.date.localeCompare(b.date) || DETAIL_ORDER[a.kind] - DETAIL_ORDER[b.kind] || a.seq - b.seq);
+  else rows.sort((a, b) => a.ym.localeCompare(b.ym) || DETAIL_ORDER[a.kind] - DETAIL_ORDER[b.kind] || a.seq - b.seq);
+  const i = s.info;
+  const title = s.name === BLANK ? '（現場が空欄の原価）' : (i.short || s.name);
+  const meta = [];
+  if (s.name !== BLANK && i.short && i.short !== s.name) meta.push(esc(s.name));
+  if (i.manager) meta.push('代理人 ' + esc(i.manager));
+  if (i.order_type) meta.push(esc(i.order_type));
+  if (i.status) meta.push(esc(i.status));
+  if (i.start || i.end) meta.push(`工期 ${i.start ? dateLabel(i.start) : ''}〜${i.end ? dateLabel(i.end) : ''}`);
+  meta.push(`${ymLabel(S.asof)}まで`);
+  if (!s.code && s.name !== BLANK) meta.push('<span class="badge red">現場コードが分かりません（受注額・粗利なし）</span>');
+  let h = `<div class="ledger"><div class="lg-title"><span class="code">${esc(s.code)}</span>${esc(title)}</div><div class="lg-meta">${meta.join('　')}</div>`;
+  h += '<div class="lg-sum"><table><tbody>' + KINDS.map(k => `<tr><td>未成(${k})</td>${numTd(s.k[k])}</tr>`).join('') + `<tr class="t"><td>合　計</td>${numTd(s.total)}</tr></tbody></table>`;
+  h += `<table><tbody><tr><td>合計</td>${numTd(s.total)}</tr><tr><td>前期</td>${numTd(s.prior)}</tr><tr class="t"><td>総計</td>${numTd(s.grand)}</tr>`
+    + `<tr><td>受注額</td>${numTd(s.contract)}</tr><tr><td>粗利</td>${numTd(s.profit)}</tr><tr><td>粗利率</td><td class="num">${s.contract ? pct(s.rate) : ''}</td></tr></tbody></table></div>`;
+  if (!rows.length) return h + '<div class="empty">明細がありません。</div></div>';
+  h += '<table class="lg-detail"><thead><tr><th>日付</th><th>借方科目名</th><th class="num">借方金額</th><th>取引先</th><th>摘要</th><th class="num">' + (order === 'date' ? '' : '月計') + '</th></tr></thead><tbody>';
+  const mtot = {};
+  for (const r of rows) mtot[r.ym] = (mtot[r.ym] || 0) + r.amt;
+  rows.forEach((r, idx) => {
+    const last = order !== 'date' && (idx === rows.length - 1 || rows[idx + 1].ym !== r.ym);
+    h += `<tr class="${last ? 'mend' : ''}"><td>${dateLabel(r.date)}</td><td>未成(${r.kind})</td>${numTd(r.amt)}<td class="pt">${esc(r.pt)}</td><td class="memo">${esc(r.note)}</td>`
+      + (last ? numTd(mtot[r.ym], 'mtot') : '<td></td>') + '</tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function siteOptions(){ return filteredSites(); }
+function renderLedger(){
+  const list = siteOptions();
+  const all = summarize();
+  if (!S.site || !all.some(s => s.name === S.site)) S.site = (list[0] || all[0] || {}).name ?? null;
+  const opts = list.some(s => s.name === S.site) ? list : [...list, all.find(s => s.name === S.site)].filter(Boolean);
+  $('g-site').innerHTML = opts.map(s => `<option value="${esc(s.name)}">${esc((s.code ? s.code + '　' : '') + s.display)}</option>`).join('');
+  if (S.site != null) $('g-site').value = S.site;
+  const s = all.find(x => x.name === S.site);
+  $('g-body').innerHTML = s && S.asof ? ledgerHtml(s, $('g-order').value) : '<div class="empty">まだ CSV が取り込まれていません。</div>';
+}
+$('g-site').addEventListener('change', e => { S.site = e.target.value; renderLedger(); });
+$('g-order').addEventListener('change', renderLedger);
+function stepSite(d){
+  const o = [...$('g-site').options]; const i = o.findIndex(x => x.value === S.site);
+  const n = o[i + d]; if (n) { S.site = n.value; renderLedger(); }
+}
+$('g-prev').addEventListener('click', () => stepSite(-1));
+$('g-next').addEventListener('click', () => stepSite(1));
+$('g-printall').addEventListener('click', () => {
+  const list = filteredSites();
+  if (!list.length) return;
+  if (list.length > 60 && !confirm(`${list.length} 現場分を印刷します。よろしいですか？`)) return;
+  const keep = $('g-body').innerHTML;
+  $('g-body').innerHTML = list.map(s => ledgerHtml(s, $('g-order').value)).join('');
+  setTimeout(() => { window.print(); $('g-body').innerHTML = keep; }, 50);
+});
+
+// =====================================================================
+// Excel
+// =====================================================================
+function sheetName(s, used){
+  let n = (s.code || (s.name === BLANK ? '現場空欄' : s.display)).replace(/[\[\]:*?\/\\]/g, '').slice(0, 28) || 'シート';
+  let m = n, i = 2; while (used.has(m)) m = n.slice(0, 26) + '_' + i++;
+  used.add(m); return m;
+}
+function ledgerAoa(s){
+  const end = monthEnd(S.asof), ts = S.termStart;
+  const rows = S.rows.filter(r => r.site === s.name && r.date <= end && !(ts && r.date < ts))
+    .sort((a, b) => a.ym.localeCompare(b.ym) || DETAIL_ORDER[a.kind] - DETAIL_ORDER[b.kind] || a.seq - b.seq);
+  const aoa = [[s.code || '', s.name === BLANK ? '（現場が空欄）' : (s.info.short || s.name)], [s.name], [],
+    ['未成(材料)', s.k['材料'], '', '合計', s.total], ['未成(外注)', s.k['外注'], '', '前期', s.prior], ['未成(経費)', s.k['経費'], '', '総計', s.grand],
+    ['未成(労務)', s.k['労務'], '', '受注額', s.contract ?? ''], ['合　計', s.total, '', '粗利', s.profit ?? ''], ['', '', '', '粗利率', s.rate ?? ''], [],
+    ['日付', '借方科目名', '借方金額', '取引先', '摘要', '月計']];
+  const mtot = {}; for (const r of rows) mtot[r.ym] = (mtot[r.ym] || 0) + r.amt;
+  rows.forEach((r, i) => {
+    const last = i === rows.length - 1 || rows[i + 1].ym !== r.ym;
+    aoa.push([new Date(r.date + 'T00:00:00'), '未成(' + r.kind + ')', r.amt, r.pt, r.note, last ? mtot[r.ym] : '']);
+  });
+  return aoa;
+}
+function fmtSheet(ws, numCols, pctCells = []){
+  const r = XLSX.utils.decode_range(ws['!ref']);
+  for (let R = r.s.r; R <= r.e.r; R++) for (const C of numCols) {
+    const a = XLSX.utils.encode_cell({ r: R, c: C }); if (ws[a] && ws[a].t === 'n') ws[a].z = '#,##0';
+  }
+  for (const a of pctCells) if (ws[a] && ws[a].t === 'n') ws[a].z = '0.0%';
+}
+function ledgerSheet(s){
+  const ws = XLSX.utils.aoa_to_sheet(ledgerAoa(s), { cellDates: true, dateNF: 'yyyy/m/d' });
+  fmtSheet(ws, [1, 2, 4, 5], ['E9']);
+  ws['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 26 }, { wch: 44 }, { wch: 12 }];
+  return ws;
+}
+function listSheet(list){
+  const head = ['現場コード', '現場名', 'freee の現場名', '代理人', '状況', '未成(材料)', '未成(外注)', '未成(経費)', '未成(労務)', '合計', '前期', '総計', ymLabel(S.asof) + 'の原価', '受注額', '粗利', '粗利率'];
+  const aoa = [[`現場別 原価一覧（${ymLabel(S.asof)}まで）`], head];
+  for (const s of list) aoa.push([s.code, s.display, s.name, s.info.manager || '', s.info.status || '', ...KINDS.map(k => s.k[k]), s.total, s.prior, s.grand, s.month, s.contract ?? '', s.profit ?? '', s.rate ?? '']);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  fmtSheet(ws, [5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+  for (let R = 2; R < aoa.length; R++) { const a = XLSX.utils.encode_cell({ r: R, c: 15 }); if (ws[a] && ws[a].t === 'n') ws[a].z = '0.0%'; }
+  ws['!cols'] = [{ wch: 10 }, { wch: 28 }, { wch: 40 }, { wch: 8 }, { wch: 8 }, ...Array(10).fill({ wch: 13 }), { wch: 8 }];
+  return ws;
+}
+$('xlsx').addEventListener('click', () => {
+  if (!S.asof) return;
+  const wb = XLSX.utils.book_new();
+  const tag = S.asof.replace('-', '');
+  if (S.view === 'ledger') {
+    const s = summarize().find(x => x.name === S.site); if (!s) return;
+    XLSX.utils.book_append_sheet(wb, ledgerSheet(s), sheetName(s, new Set()));
+    XLSX.writeFile(wb, `現場台帳_${s.code || '現場'}_${tag}.xlsx`);
+  } else {
+    const list = filteredSites(); const used = new Set(['一覧']);
+    XLSX.utils.book_append_sheet(wb, listSheet(list), '一覧');
+    for (const s of list) XLSX.utils.book_append_sheet(wb, ledgerSheet(s), sheetName(s, used));
+    XLSX.writeFile(wb, `現場台帳_全現場_${tag}.xlsx`);
+  }
+});
+$('print').addEventListener('click', () => {
+  // 一覧は A4 横、台帳は A4 縦
+  const st = document.createElement('style');
+  st.textContent = S.view === 'list' ? '@page{size:A4 landscape;margin:8mm;}' : '';
+  document.head.appendChild(st);
+  window.print();
+  setTimeout(() => st.remove(), 500);
+});
+
+// =====================================================================
+// CSV 取込
+// =====================================================================
+const COLS = { 勘定科目: 'account', 取引日: 'd', 決算整理仕訳: 'adj', 相手勘定科目: 'ca', 税区分: 'tax', 取引先: 'pt', 品目: 'item', 部門: 'dept',
+  現場: 'site', 管理番号: 'mno', メモタグ: 'tag', 備考: 'note', 勘定科目コード: 'acode', 取引内容: 'content', 発行元: 'issuer', 借方金額: 'dr', 貸方金額: 'cr', 残高: 'bal' };
+function decodeCsv(buf){
+  const u8 = new Uint8Array(buf);
+  if (u8[0] === 0xEF && u8[1] === 0xBB && u8[2] === 0xBF) return new TextDecoder('utf-8').decode(u8.subarray(3));
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(u8); } catch(e) { return new TextDecoder('shift_jis').decode(u8); }
+}
+function parseCsvText(t){
+  const out = []; let row = [], f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t[i + 1] === '\n') i++; row.push(f); out.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); out.push(row); }
+  return out.filter(r => r.some(x => x !== ''));
+}
+function toInt(s){ const v = String(s ?? '').replace(/[,\s円]/g, ''); return v === '' ? 0 : Number(v); }
+function normDate(s){
+  const m = String(s || '').match(/(\d{4})[-\/年](\d{1,2})[-\/月](\d{1,2})/);
+  return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : null;
+}
+function parseLedgerFile(name, buf){
+  const res = { name, errors: [], warns: [], rows: [] };
+  const recs = parseCsvText(decodeCsv(buf));
+  const hi = recs.findIndex(r => r.includes('勘定科目') && r.includes('取引日') && r.includes('借方金額'));
+  if (hi < 0) { res.errors.push('freee の総勘定元帳の CSV ではないようです（見出し「勘定科目・取引日・借方金額」が見つかりません）'); return res; }
+  const title = recs.slice(0, hi).map(r => r.join(' ')).join(' ');
+  const idx = {}; recs[hi].forEach((h, i) => { const k = COLS[h.trim()]; if (k && idx[k] == null) idx[k] = i; });
+  for (const need of ['account', 'd', 'site', 'dr', 'cr']) if (idx[need] == null) res.errors.push(`列「${Object.keys(COLS).find(k => COLS[k] === need)}」がありません`);
+  if (res.errors.length) return res;
+  let opening = null, lastBal = null, seq = 0;
+  for (const r of recs.slice(hi + 1)) {
+    const g = k => idx[k] == null ? '' : (r[idx[k]] ?? '').trim();
+    if (g('ca') === '前月繰越') { opening = toInt(g('bal')); lastBal = opening; continue; }
+    const d = normDate(g('d'));
+    if (!d) { res.errors.push(`取引日が読めない行があります: ${r.slice(0, 4).join(' / ')}`); continue; }
+    const row = { seq: ++seq, account: g('account'), d, adj: g('adj'), ca: g('ca'), tax: g('tax'), pt: g('pt'), item: g('item'), dept: g('dept'), site: g('site'),
+      mno: g('mno'), tag: g('tag'), note: g('note'), acode: g('acode'), content: g('content'), issuer: g('issuer'), dr: toInt(g('dr')), cr: toInt(g('cr')) };
+    if (isNaN(row.dr) || isNaN(row.cr)) { res.errors.push(`金額が読めない行があります（${d}）`); continue; }
+    if (g('bal') !== '') lastBal = toInt(g('bal'));
+    res.rows.push(row);
+  }
+  // 科目
+  const accts = new Set(res.rows.map(r => r.account).concat(title.match(/未成工事支出金\s*[（(][^)）]+[)）]/g) || []));
+  const kinds = new Set();
+  for (const a of accts) { const m = String(a).match(/未成工事支出金\s*[（(](材料|外注|経費|労務)[)）]/); if (m) kinds.add(m[1]); }
+  if (kinds.size !== 1) { res.errors.push(kinds.size ? '1つの CSV に複数の科目が入っています（科目ごとに書き出してください）' : '未成工事支出金（材料・外注・経費・労務）の CSV ではありません'); return res; }
+  res.kind = [...kinds][0];
+  res.account = res.rows[0]?.account || `未成工事支出金(${res.kind})`;
+  // 期間（表題の「2026年11月~2026年11月」。無ければ取引日から）
+  const pm = title.replace(/\s/g, '').match(/(\d{4})年(\d{1,2})月[~〜～\-－](\d{4})年(\d{1,2})月/);
+  if (pm) { res.from = `${pm[1]}-${pm[2].padStart(2, '0')}`; res.to = `${pm[3]}-${pm[4].padStart(2, '0')}`; }
+  else if (res.rows.length) {
+    const ds = res.rows.map(r => r.d).sort(); res.from = ds[0].slice(0, 7); res.to = ds[ds.length - 1].slice(0, 7);
+    res.warns.push('表題から期間が読めなかったため、取引日から期間を決めました');
+  } else { res.errors.push('期間が分かりません（明細もありません）'); return res; }
+  const out = res.rows.filter(r => r.d.slice(0, 7) < res.from || r.d.slice(0, 7) > res.to);
+  if (out.length) res.errors.push(`期間（${ymLabel(res.from)}〜${ymLabel(res.to)}）の外の取引日が ${out.length} 行あります`);
+  // 合計と残高の検算
+  res.dr = res.rows.reduce((a, r) => a + r.dr, 0); res.cr = res.rows.reduce((a, r) => a + r.cr, 0);
+  res.opening = opening; res.closing = lastBal;
+  if (opening != null && lastBal != null) res.balOk = opening + res.dr - res.cr === lastBal;
+  if (res.balOk === false) res.errors.push(`前月繰越 ＋ 借方 − 貸方 が 残高 と合いません（${yen(opening + res.dr - res.cr)} ≠ ${yen(lastBal)}）。CSV が途中で切れていないか確認してください`);
+  const blank = res.rows.filter(r => !r.site && res.kind !== '労務');
+  if (blank.length) res.warns.push(`現場が空欄の行が ${blank.length} 行（${yen(blank.reduce((a, r) => a + r.dr - r.cr, 0))} 円）あります。取り込めますが、どの現場の台帳にも入りません`);
+  const months = []; for (let m = res.from; m <= res.to; m = nextYm(m)) months.push(m);
+  res.months = months;
+  const done = months.filter(m => (S.data.imports || []).some(i => i.kind === res.kind && i.ym === m));
+  if (done.length) res.warns.push(`${done.map(ymLabel).join('・')} の${res.kind}は取り込み済みです。今回の内容で置き換えます`);
+  return res;
+}
+function nextYm(ym){ let [y, m] = ym.split('-').map(Number); m++; if (m > 12) { m = 1; y++; } return `${y}-${String(m).padStart(2, '0')}`; }
+
+async function readFiles(files){
+  const list = [];
+  for (const f of files) {
+    try { list.push(parseLedgerFile(f.name, await f.arrayBuffer())); }
+    catch(e) { list.push({ name: f.name, errors: ['読み込めませんでした: ' + e.message], warns: [], rows: [] }); }
+  }
+  // 同じ科目で期間が重なるファイル
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    const a = list[i], b = list[j];
+    if (a.kind && a.kind === b.kind && a.from <= b.to && b.from <= a.to) b.errors.push(`「${a.name}」と同じ科目・期間です（どちらか1つにしてください）`);
+  }
+  list.sort((a, b) => KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+  S.pending = list; renderPreview();
+}
+function renderPreview(){
+  const list = S.pending;
+  if (!list.length) { $('pv').innerHTML = ''; return; }
+  const ok = list.filter(f => !f.errors.length);
+  let h = '<div class="card"><h2>取り込む内容の確認</h2><div class="tbl-wrap" style="max-height:none"><table class="pv"><thead><tr><th>ファイル</th><th>科目</th><th>期間</th><th class="num">行数</th><th class="num">借方</th><th class="num">貸方</th><th class="num">前月繰越</th><th class="num">残高</th><th>検算</th></tr></thead><tbody>';
+  for (const f of list) {
+    h += `<tr><td style="white-space:normal;max-width:300px">${esc(f.name)}<div class="msgs">${f.errors.map(e => `<div class="e">✕ ${esc(e)}</div>`).join('')}${f.warns.map(w => `<div class="w">△ ${esc(w)}</div>`).join('')}</div></td>`
+      + `<td>${f.kind ? '未成(' + f.kind + ')' : ''}</td><td>${f.from ? ymLabel(f.from) + (f.to !== f.from ? '〜' + ymLabel(f.to) : '') : ''}</td>`
+      + `<td class="num">${f.rows.length}</td>${numTd(f.dr)}${numTd(f.cr)}${numTd(f.opening)}${numTd(f.closing)}`
+      + `<td class="${f.balOk === false ? 'ng' : f.balOk ? 'ok' : ''}">${f.balOk == null ? '－' : f.balOk ? '一致' : '不一致'}</td></tr>`;
+  }
+  h += '</tbody></table></div>';
+  const kinds = new Set(ok.map(f => f.kind));
+  const miss = KINDS.filter(k => !kinds.has(k));
+  if (ok.length && miss.length) h += `<div class="note">今回は ${miss.join('・')} のファイルがありません（後から取り込めます）。</div>`;
+  h += `<div class="ctl" style="margin-top:10px;margin-bottom:0"><button class="primary" id="do-import" ${ok.length ? '' : 'disabled'}>${ok.length < list.length ? `問題のない ${ok.length} ファイルを取り込む` : '取り込む'}</button><button class="mbtn" id="cancel-import">やめる</button><span class="info" id="imp-msg"></span></div></div>`;
+  $('pv').innerHTML = h;
+  $('cancel-import').onclick = () => { S.pending = []; renderPreview(); };
+  $('do-import').onclick = doImport;
+}
+async function doImport(){
+  const files = S.pending.filter(f => !f.errors.length);
+  $('do-import').disabled = true;
+  const done = [];
+  try {
+    for (const f of files) {
+      $('imp-msg').textContent = `取り込み中… ${f.name}`;
+      const rows = f.rows.map(({ account, ...r }) => r);
+      const { data, error } = await sb.rpc('genka_import', { p_key: getKey(), p_kind: f.kind, p_account: f.account,
+        p_from: f.from + '-01', p_to: monthEnd(f.to), p_file: f.name, p_rows: rows });
+      if (error) throw error;
+      done.push(`${f.kind} ${data.inserted}行`);
+    }
+    S.pending = [];
+    prepare(await load(getKey()));
+    renderPreview(); render();
+    toast('取り込みました: ' + done.join('、'), 4000);
+  } catch(err) {
+    $('imp-msg').textContent = '';
+    $('do-import').disabled = false;
+    alert('取り込めませんでした: ' + (err.message || err) + (done.length ? `\n（${done.join('、')} は取り込み済み）` : ''));
+    if (done.length) { prepare(await load(getKey())); render(); }
+  }
+}
+function renderHistory(){
+  const imps = S.data.imports || [];
+  if (!imps.length) { $('hist').innerHTML = '<div class="empty">まだありません。</div>'; return; }
+  const months = [...new Set(imps.map(i => i.ym))].sort().reverse();
+  let h = '<table><thead><tr><th>月</th>' + KINDS.map(k => `<th class="num">未成(${k})</th>`).join('') + '<th>取込日時・取込者</th></tr></thead><tbody>';
+  for (const m of months) {
+    const by = KINDS.map(k => imps.find(i => i.ym === m && i.kind === k));
+    const last = by.filter(Boolean).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
+    h += `<tr><td>${ymLabel(m)}</td>` + by.map(i => i ? `<td class="num" title="${esc(i.file || '')}">${yen(i.debit - i.credit)}<span class="sub">${i.rows}行</span></td>` : '<td class="num"><span class="badge red">未取込</span></td>').join('')
+      + `<td>${last ? new Date(last.at).toLocaleString('ja-JP') + '　' + esc(last.by || '') : ''}</td></tr>`;
+  }
+  $('hist').innerHTML = h + '</tbody></table><div class="note" style="padding:0 10px 8px">金額は 借方 − 貸方 の合計（現場が空欄の行も含む）。</div>';
+}
+const drop = $('drop');
+drop.addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', e => { if (e.target.files.length) readFiles([...e.target.files]); e.target.value = ''; });
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files.length) readFiles([...e.dataTransfer.files]); });
+
+// =====================================================================
+// 画面
+// =====================================================================
+function showView(v){
+  if (v === 'import' && !S.canImport) v = 'list';
+  S.view = v;
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
+  ['list', 'ledger', 'import'].forEach(x => $('v-' + x).classList.toggle('hidden', x !== v));
+  $('xlsx').classList.toggle('hidden', v === 'import'); $('print').classList.toggle('hidden', v === 'import');
+  render(); window.scrollTo(0, 0);
+}
+function render(){
+  if (S.view === 'list') renderList();
+  else if (S.view === 'ledger') renderLedger();
+  else renderHistory();
+}
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
+$('asof').addEventListener('change', e => { S.asof = e.target.value; render(); });
+$('reload').addEventListener('click', async () => {
+  $('reload').disabled = true;
+  try { prepare(await load(getKey())); render(); toast('最新のデータを読み込みました'); }
+  catch(err) { if (isKeyError(err)) { setKey(null); location.reload(); } else toast('読み込めませんでした: ' + (err.message || err)); }
+  $('reload').disabled = false;
+});
+$('logout').addEventListener('click', () => { setKey(null); location.reload(); });
+
+function start(){
+  $('gate').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  showView(S.canImport && !S.rows.length ? 'import' : 'list');
+}
+$('gate-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const key = $('gate-key').value.trim();
+  if (!key) { $('gate-err').textContent = '認証コードを入力してください。'; return; }
+  $('gate-btn').disabled = true;
+  $('gate-err').textContent = '確認しています…';
+  try {
+    prepare(await load(key));
+    setKey(key, $('gate-remember').checked);
+    $('gate-key').value = '';
+    $('gate-err').textContent = '';
+    start();
+  } catch(err) {
+    $('gate-err').textContent = isKeyError(err) ? '認証コードが違います。' : 'データを読み込めませんでした: ' + (err.message || err);
+  }
+  $('gate-btn').disabled = false;
+});
+(async () => {
+  const key = getKey();
+  if (!key) { $('gate-key').focus(); return; }
+  $('gate-err').textContent = '確認しています…';
+  try { prepare(await load(key)); $('gate-err').textContent = ''; start(); }
+  catch(err) {
+    if (isKeyError(err)) { setKey(null); $('gate-err').textContent = '認証コードが変わったか、使えなくなりました。もう一度入力してください。'; }
+    else $('gate-err').textContent = 'データを読み込めませんでした: ' + (err.message || err);
+  }
+})();
+</script>
+</body>
+</html>
