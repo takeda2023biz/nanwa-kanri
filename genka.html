@@ -398,8 +398,9 @@ function renderList(){
       + KINDS.map(k => `<div>未成(${k})<b>${yen(sum(s => s.k[k]))}</b></div>`).join('')
     : '<div>まだデータがありません。</div>';
   $('l-phead').innerHTML = `<b>現場別 原価一覧</b>　${S.asof ? ymLabel(S.asof) + 'まで' : ''}　印刷 ${new Date().toLocaleString('ja-JP')}`;
-  $('l-count').textContent = list.length;
-  $('l-printall').disabled = !list.length || !S.asof;
+  const printable = list.filter(s => s.name !== BLANK).length;   // 「現場が空欄」の行は印刷しない（現場数と同じ数）
+  $('l-count').textContent = printable;
+  $('l-printall').disabled = !printable || !S.asof;
   if (!list.length) { $('l-table').innerHTML = `<div class="empty">${S.rows.length ? '該当する現場がありません。' : 'まだ CSV が取り込まれていません。'}</div>`; return; }
   const arrow = k => S.sortKey === k ? (S.sortDir > 0 ? ' ▲' : ' ▼') : '';
   let h = '<table><thead><tr>' + LIST_COLS.map(c => `<th class="sort ${c.num ? 'num' : ''} ${c.sticky ? 'sticky' : ''} ${c.tot ? 'tot' : ''}" data-k="${c.key}">${c.label}${arrow(c.key)}</th>`).join('') + '</tr></thead><tbody>';
@@ -480,7 +481,7 @@ function stepSite(d){
 $('g-prev').addEventListener('click', () => stepSite(-1));
 $('g-next').addEventListener('click', () => stepSite(1));
 $('l-printall').addEventListener('click', () => {
-  const list = filteredSites();
+  const list = filteredSites().filter(s => s.name !== BLANK);
   if (!list.length || !S.asof) return;
   if (list.length > 60 && !confirm(`${list.length} 現場分を印刷します。よろしいですか？`)) return;
   const pa = $('print-all');
