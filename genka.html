@@ -113,6 +113,16 @@ details.chk ul{margin:2px 0 6px 22px;font-size:12px;color:#444;}
 .lg-detail td.pt{white-space:normal;min-width:120px;max-width:220px;}
 .lg-detail tr.mend td{border-bottom:1.5px solid #bbb;}
 .lg-detail td.mtot{font-weight:700;}
+.lg-detail td.ctot{font-weight:700;color:#185FA5;}
+.lg-month{margin-bottom:14px;}
+.lg-month .cap{font-size:12px;font-weight:700;color:#444;margin-bottom:4px;}
+.lg-month table{width:auto;min-width:0;}
+.lg-month .tbl-wrap{display:inline-block;max-width:100%;vertical-align:top;}
+.lg-month td.num,.lg-month th.num{min-width:96px;}
+.lg-month td.mt{font-weight:700;}
+.lg-month td.ct{font-weight:700;color:#185FA5;}
+.lg-month tr.t td{font-weight:700;border-top:1.5px solid #888;}
+.lg-month tr.zero td{color:#aaa;}
 /* 取込 */
 .drop{border:2px dashed #c9c8c0;border-radius:12px;padding:26px;text-align:center;color:#666;background:#fff;cursor:pointer;line-height:1.8;}
 .drop.over{border-color:#185FA5;background:#f3f7fc;}
@@ -151,6 +161,8 @@ body.printing-all #print-all{display:block;}
   body.printing-all #app{display:none!important;}
   body.printing-all #print-all{display:block!important;}
   .lg-sum td{padding:2px 8px;}
+  .lg-month td.ct,.lg-detail td.ctot{color:#000;}
+  .lg-month{break-inside:avoid;}
 }
 </style>
 </head>
@@ -467,6 +479,38 @@ $('l-table').addEventListener('click', e => {
 // =====================================================================
 // 台帳
 // =====================================================================
+// 月別内訳（材料・外注・経費・労務・月計・累計）。最初の月から集計月まで、原価のない月も1行出す
+function monthlyBreakdown(rows){
+  if (!rows.length) return [];
+  const by = {};
+  for (const r of rows) {
+    const m = by[r.ym] || (by[r.ym] = { ym: r.ym, k: { 材料: 0, 外注: 0, 経費: 0, 労務: 0 }, tot: 0 });
+    m.k[r.kind] += r.amt; m.tot += r.amt;
+  }
+  const yms = Object.keys(by).sort();
+  const out = []; let [y, mo] = yms[0].split('-').map(Number); let cum = 0;
+  const last = S.asof > yms[yms.length - 1] ? S.asof : yms[yms.length - 1];
+  for (let guard = 0; guard < 240; guard++) {
+    const ym = `${y}-${String(mo).padStart(2, '0')}`;
+    if (ym > last) break;
+    const m = by[ym] || { ym, k: { 材料: 0, 外注: 0, 経費: 0, 労務: 0 }, tot: 0 };
+    cum += m.tot; m.cum = cum; out.push(m);
+    if (++mo > 12) { mo = 1; y++; }
+  }
+  return out;
+}
+function monthTableHtml(s, mb){
+  if (!mb.length) return '';
+  let h = '<div class="lg-month"><div class="cap">月別の内訳</div><div class="tbl-wrap"><table><thead><tr><th>月</th>'
+    + KINDS.map(k => `<th class="num">${k}</th>`).join('') + '<th class="num">月計</th><th class="num">累計</th></tr></thead><tbody>';
+  for (const m of mb) {
+    h += `<tr class="${m.tot === 0 ? 'zero' : ''}"><td>${ymLabel(m.ym)}</td>` + KINDS.map(k => numTd(m.k[k] || null)).join('')
+      + numTd(m.tot || null, 'mt') + numTd(m.cum, 'ct') + '</tr>';
+  }
+  h += '<tr class="t"><td>合　計</td>' + KINDS.map(k => numTd(s.k[k])).join('') + numTd(s.total) + '<td></td></tr>';
+  if (s.prior) h += `<tr><td>前期</td><td colspan="${KINDS.length}"></td>${numTd(s.prior)}<td></td></tr><tr class="t"><td>総　計</td><td colspan="${KINDS.length}"></td>${numTd(s.grand)}<td></td></tr>`;
+  return h + '</tbody></table></div></div>';
+}
 function ledgerHtml(s, order){
   const end = monthEnd(S.asof);
   const ts = S.termStart;
@@ -488,13 +532,14 @@ function ledgerHtml(s, order){
   h += `<table><tbody><tr><td>合計</td>${numTd(s.total)}</tr><tr><td>前期</td>${numTd(s.prior)}</tr><tr class="t"><td>総計</td>${numTd(s.grand)}</tr>`
     + `<tr><td>受注額</td>${numTd(s.contract)}</tr><tr><td>粗利</td>${numTd(s.profit)}</tr><tr><td>粗利率</td><td class="num">${s.contract ? pct(s.rate) : ''}</td></tr></tbody></table></div>`;
   if (!rows.length) return h + '<div class="empty">明細がありません。</div></div>';
-  h += '<table class="lg-detail"><thead><tr><th>日付</th><th>借方科目名</th><th class="num">借方金額</th><th>取引先</th><th>摘要</th><th class="num">' + (order === 'date' ? '' : '月計') + '</th></tr></thead><tbody>';
-  const mtot = {};
-  for (const r of rows) mtot[r.ym] = (mtot[r.ym] || 0) + r.amt;
+  const mb = monthlyBreakdown(rows);
+  h += monthTableHtml(s, mb);
+  const byYm = Object.fromEntries(mb.map(m => [m.ym, m]));
+  h += '<table class="lg-detail"><thead><tr><th>日付</th><th>借方科目名</th><th class="num">借方金額</th><th>取引先</th><th>摘要</th><th class="num">' + (order === 'date' ? '' : '月計') + '</th><th class="num">' + (order === 'date' ? '' : '累計') + '</th></tr></thead><tbody>';
   rows.forEach((r, idx) => {
     const last = order !== 'date' && (idx === rows.length - 1 || rows[idx + 1].ym !== r.ym);
     h += `<tr class="${last ? 'mend' : ''}"><td>${dateLabel(r.date)}</td><td>未成(${r.kind})</td>${numTd(r.amt)}<td class="pt">${esc(r.pt)}</td><td class="memo">${esc(r.note)}</td>`
-      + (last ? numTd(mtot[r.ym], 'mtot') : '<td></td>') + '</tr>';
+      + (last ? numTd(byYm[r.ym].tot, 'mtot') + numTd(byYm[r.ym].cum, 'ctot') : '<td></td><td></td>') + '</tr>';
   });
   return h + '</tbody></table></div>';
 }
@@ -544,12 +589,20 @@ function ledgerAoa(s){
     .sort((a, b) => a.ym.localeCompare(b.ym) || DETAIL_ORDER[a.kind] - DETAIL_ORDER[b.kind] || a.seq - b.seq);
   const aoa = [[s.code || '', s.name === BLANK ? '（現場が空欄）' : (s.info.short || s.name)], [s.name], [],
     ['未成(材料)', s.k['材料'], '', '合計', s.total], ['未成(外注)', s.k['外注'], '', '前期', s.prior], ['未成(経費)', s.k['経費'], '', '総計', s.grand],
-    ['未成(労務)', s.k['労務'], '', '受注額', s.contract ?? ''], ['合　計', s.total, '', '粗利', s.profit ?? ''], ['', '', '', '粗利率', s.rate ?? ''], [],
-    ['日付', '借方科目名', '借方金額', '取引先', '摘要', '月計']];
-  const mtot = {}; for (const r of rows) mtot[r.ym] = (mtot[r.ym] || 0) + r.amt;
+    ['未成(労務)', s.k['労務'], '', '受注額', s.contract ?? ''], ['合　計', s.total, '', '粗利', s.profit ?? ''], ['', '', '', '粗利率', s.rate ?? ''], []];
+  const mb = monthlyBreakdown(rows);
+  if (mb.length) {
+    aoa.push(['月別の内訳'], ['月', ...KINDS, '月計', '累計']);
+    for (const m of mb) aoa.push([ymLabel(m.ym), ...KINDS.map(k => m.k[k] || ''), m.tot || '', m.cum]);
+    aoa.push(['合　計', ...KINDS.map(k => s.k[k]), s.total, '']);
+    if (s.prior) aoa.push(['前期', '', '', '', '', s.prior, ''], ['総　計', '', '', '', '', s.grand, '']);
+    aoa.push([]);
+  }
+  aoa.push(['日付', '借方科目名', '借方金額', '取引先', '摘要', '月計', '累計']);
+  const byYm = Object.fromEntries(mb.map(m => [m.ym, m]));
   rows.forEach((r, i) => {
     const last = i === rows.length - 1 || rows[i + 1].ym !== r.ym;
-    aoa.push([new Date(r.date + 'T00:00:00'), '未成(' + r.kind + ')', r.amt, r.pt, r.note, last ? mtot[r.ym] : '']);
+    aoa.push([new Date(r.date + 'T00:00:00'), '未成(' + r.kind + ')', r.amt, r.pt, r.note, last ? byYm[r.ym].tot : '', last ? byYm[r.ym].cum : '']);
   });
   return aoa;
 }
@@ -562,8 +615,8 @@ function fmtSheet(ws, numCols, pctCells = []){
 }
 function ledgerSheet(s){
   const ws = XLSX.utils.aoa_to_sheet(ledgerAoa(s), { cellDates: true, dateNF: 'yyyy/m/d' });
-  fmtSheet(ws, [1, 2, 4, 5], ['E9']);
-  ws['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 26 }, { wch: 44 }, { wch: 12 }];
+  fmtSheet(ws, [1, 2, 3, 4, 5, 6], ['E9']);
+  ws['!cols'] = [{ wch: 11 }, { wch: 12 }, { wch: 12 }, { wch: 26 }, { wch: 44 }, { wch: 12 }, { wch: 12 }];
   return ws;
 }
 function listSheet(list){
