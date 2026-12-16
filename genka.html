@@ -174,7 +174,7 @@ body.printing-all #print-all{display:block;}
       <div class="tabs" role="tablist">
         <button class="tab on" data-view="list" role="tab">現場一覧</button>
         <button class="tab" data-view="ledger" role="tab">現場台帳</button>
-        <button class="tab hidden" data-view="import" role="tab" id="tab-import">CSV取込</button>
+        <button class="tab hidden" data-view="import" role="tab" id="tab-import">取込</button>
       </div>
     </div>
   </div>
@@ -219,8 +219,9 @@ body.printing-all #print-all{display:block;}
 
     <!-- 取込 -->
     <section id="v-import" class="hidden">
+      <div class="card" id="fr-card"></div>
       <div class="card">
-        <h2>freee の総勘定元帳 CSV を取り込む</h2>
+        <h2>CSV から取り込む（予備）</h2>
         <div class="info">freee の［総勘定元帳］で 未成工事支出金（材料・外注・経費・労務）を CSV に書き出したファイルを、まとめて選んでください（4つ同時に可）。<br>
         同じ科目・同じ月をもう一度取り込むと、その月の分を置き換えます（修正があった月は取り込み直してください）。期間が複数月の CSV でも取り込めます。</div>
       </div>
@@ -249,6 +250,10 @@ const KEY_STORE = 'genka_key';
 const KINDS = ['材料', '外注', '経費', '労務'];          // 集計表の並び（これまでの台帳と同じ）
 const DETAIL_ORDER = { '外注': 0, '経費': 1, '材料': 2, '労務': 3 };   // 明細の並び（これまでの台帳と同じ）
 const BLANK = '';   // 現場が空欄
+// freee アプリ「ナンワ 現場台帳（原価）連携」（プライベートアプリ）。Client ID は公開してよい値
+const FREEE_CLIENT_ID = '873909107059163';
+const FREEE_AUTH_URL = 'https://accounts.secure.freee.co.jp/public_api/authorize?client_id=' + FREEE_CLIENT_ID
+  + '&redirect_uri=' + encodeURIComponent('urn:ietf:wg:oauth:2.0:oob') + '&response_type=code&prompt=select_company';
 
 // =====================================================================
 // 共通
@@ -301,7 +306,9 @@ function prepare(d){
   for (const i of d.imports || []) ms.add(i.ym);
   S.months = [...ms].sort();
   if (!S.asof || !S.months.includes(S.asof)) S.asof = S.months[S.months.length - 1] || null;
-  $('load-info').textContent = `${S.label}　読込 ${new Date(d.generated_at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+  const fmtDt = t => new Date(t).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const lok = d.freee && d.freee.last_ok;
+  $('load-info').textContent = `${S.label}　読込 ${fmtDt(d.generated_at)}` + (lok && lok.at ? `　freee 取得 ${fmtDt(lok.at)}` : '');
   $('tab-import').classList.toggle('hidden', !S.canImport);
   const sel = $('asof');
   sel.innerHTML = S.months.length ? S.months.slice().reverse().map(m => `<option value="${m}">${ymLabel(m)}まで</option>`).join('') : '<option value="">（データなし）</option>';
@@ -382,12 +389,12 @@ function renderList(){
   // 確認事項
   const warns = [];
   const blank = all.find(s => s.name === BLANK);
-  if (blank && blank.month !== 0) warns.push(`現場が空欄の原価が <b>${yen(blank.month)} 円</b> あります（${ymLabel(S.asof)}）。どの現場の台帳にも入りません。freee で現場（セグメント）を付けてから CSV を取り込み直してください。`);
+  if (blank && blank.month !== 0) warns.push(`現場が空欄の原価が <b>${yen(blank.month)} 円</b> あります（${ymLabel(S.asof)}）。どの現場の台帳にも入りません。freee で現場（セグメント）を付けると、次の取得で台帳に入ります。`);
   else if (blank && blank.total !== 0) warns.push(`現場が空欄の原価が これまでに <b>${yen(blank.total)} 円</b> あります。`);
   const nocode = all.filter(s => s.name !== BLANK && !s.code && s.rows > 0);
   if (nocode.length) warns.push(`現場コードが分からない現場が ${nocode.length} 件あります（受注額・粗利が出ません）: ${nocode.slice(0, 6).map(s => esc(s.name)).join('、')}${nocode.length > 6 ? ' ほか' : ''}`);
   const notImported = S.asof ? KINDS.filter(k => !(S.data.imports || []).some(i => i.kind === k && i.ym === S.asof)) : [];
-  if (S.asof && notImported.length) warns.push(`${ymLabel(S.asof)} の ${notImported.join('・')} はまだ取り込まれていません。`);
+  if (S.asof && notImported.length) warns.push(`${ymLabel(S.asof)} の ${notImported.join('・')} はまだ取り込まれていません（「取込」タブで freee から取得してください）。`);
   $('l-warn').innerHTML = warns.length ? `<b>確認事項</b><ul>${warns.map(w => `<li>${w}</li>`).join('')}</ul>` : '';
   $('l-warn').classList.toggle('hidden', !warns.length);
   // KPI
@@ -633,7 +640,9 @@ function parseLedgerFile(name, buf){
   res.opening = opening; res.closing = lastBal;
   if (opening != null && lastBal != null) res.balOk = opening + res.dr - res.cr === lastBal;
   if (res.balOk === false) res.errors.push(`前月繰越 ＋ 借方 − 貸方 が 残高 と合いません（${yen(opening + res.dr - res.cr)} ≠ ${yen(lastBal)}）。CSV が途中で切れていないか確認してください`);
-  const blank = res.rows.filter(r => !r.site && res.kind !== '労務');
+  const kansei = res.rows.filter(r => r.note.includes('完成原価振替'));
+  if (kansei.length) res.warns.push(`備考に「完成原価振替」を含む ${kansei.length} 行（${yen(kansei.reduce((a, r) => a + r.dr - r.cr, 0))} 円）は取り込みません`);
+  const blank = res.rows.filter(r => !r.site && res.kind !== '労務' && !r.note.includes('完成原価振替'));
   if (blank.length) res.warns.push(`現場が空欄の行が ${blank.length} 行（${yen(blank.reduce((a, r) => a + r.dr - r.cr, 0))} 円）あります。取り込めますが、どの現場の台帳にも入りません`);
   const months = []; for (let m = res.from; m <= res.to; m = nextYm(m)) months.push(m);
   res.months = months;
@@ -701,6 +710,89 @@ async function doImport(){
     if (done.length) { prepare(await load(getKey())); render(); }
   }
 }
+// =====================================================================
+// freee から取得
+// =====================================================================
+function ymOptions(sel){
+  const now = new Date(); const out = [];
+  for (let i = 0; i < 24; i++) { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); out.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); }
+  return out.map(m => `<option value="${m}" ${m === sel ? 'selected' : ''}>${ymLabel(m)}</option>`).join('');
+}
+function renderFreee(){
+  const f = S.data.freee || {};
+  const last = f.last;
+  const fmt = t => t ? new Date(t).toLocaleString('ja-JP') : '';
+  let st = '';
+  // 6分たっても終わらないもの（Edge Function が止まった等）は「実行中」にしない（SQL 側も6分で次を受け付ける）
+  const stale = last && !last.finished_at && Date.now() - new Date(last.requested_at).getTime() > 6 * 60 * 1000;
+  if (last) {
+    const what = last.action === 'connect' ? 'freee との接続' : `取得（${ymLabel(last.from)}〜${ymLabel(last.to)}、${esc(last.source || '')}）`;
+    st = stale
+      ? `<div class="msgs"><span class="e">✕ ${what} の応答がありませんでした（${fmt(last.requested_at)}）。もう一度押してください。続くときは Edge Function のログを確認してください。</span></div>`
+      : !last.finished_at
+      ? `<div class="msgs"><span class="w">⏳ ${what} を実行中です…（${fmt(last.requested_at)} 開始）</span></div>`
+      : `<div class="msgs"><span class="${last.ok ? '' : 'e'}">${last.ok ? '✓' : '✕'} ${esc(last.message || '')}</span><br><span class="muted">${what}　${fmt(last.finished_at)}　${esc(last.by || '')}</span></div>`;
+  }
+  const now = new Date();
+  const cur = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const prevD = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const prev = `${prevD.getFullYear()}-${String(prevD.getMonth() + 1).padStart(2, '0')}`;
+  let h = '<h2>freee から取得</h2>';
+  if (f.connected) {
+    h += `<div class="info">接続先: <b>${esc(f.company_name || '')}</b>（${fmt(f.authorized_at)} に接続）。毎朝 6:40 に前月・当月の分を自動で取り直します。月を選んで今すぐ取得することもできます（同じ月は置き換え）。</div>`
+      + `<div class="ctl" style="margin:10px 0 0"><select id="fr-from" aria-label="開始月">${ymOptions(S.frFrom || prev)}</select><span>〜</span><select id="fr-to" aria-label="終了月">${ymOptions(S.frTo || cur)}</select>`
+      + `<button class="primary" id="fr-sync">freee から取得</button><button class="mbtn" id="fr-reconnect">接続し直す</button></div>`;
+  } else {
+    h += `<div class="info">freee 会計から未成工事支出金（材料・外注・経費・労務）の明細を直接取得します。最初に1回だけ接続してください（freee の管理者アカウントで操作）。<br>
+      ① 下のボタンで freee の許可画面を開き、事業所を選んで「許可する」を押す　② 表示された<b>認可コード</b>をコピーして下に貼り付け、「接続する」を押す</div>`;
+  }
+  h += `<div id="fr-connect" class="${f.connected ? 'hidden' : ''}"><div class="ctl" style="margin:10px 0 0"><button class="mbtn" id="fr-open">① freee の許可画面を開く</button>`
+    + `<input type="search" id="fr-code" placeholder="② 認可コードを貼り付け" autocomplete="off" style="max-width:360px"><button class="primary" id="fr-connect-btn">接続する</button></div></div>`;
+  $('fr-card').innerHTML = h + st;
+  $('fr-open').onclick = () => window.open(FREEE_AUTH_URL, '_blank', 'noopener');
+  $('fr-connect-btn').onclick = () => { const c = $('fr-code').value.trim(); if (!c) { toast('認可コードを貼り付けてください'); return; } freeeRequest('connect', { p_code: c }); };
+  if (f.connected) {
+    $('fr-sync').onclick = () => {
+      const a = $('fr-from').value, b = $('fr-to').value;
+      if (a > b) { toast('開始月が終了月より後になっています'); return; }
+      S.frFrom = a; S.frTo = b;
+      freeeRequest('sync', { p_from: a, p_to: b });
+    };
+    $('fr-reconnect').onclick = () => $('fr-connect').classList.toggle('hidden');
+  }
+  const busy = last && !last.finished_at && !stale;
+  $('fr-card').querySelectorAll('button.primary').forEach(b => b.disabled = !!busy);
+  if (busy && !S.polling) pollFreee(last.id);
+}
+async function freeeRequest(action, args){
+  $('fr-card').querySelectorAll('button').forEach(b => b.disabled = true);
+  try {
+    const { data, error } = await sb.rpc('genka_freee_request', { p_key: getKey(), p_action: action, ...args });
+    if (error) throw error;
+    if (!data.ok) { toast(data.message, 4000); renderFreee(); return; }
+    toast(action === 'connect' ? 'freee と接続しています…' : 'freee から取得しています…（1分ほどかかります）', 4000);
+    prepare(await load(getKey())); renderFreee();
+    pollFreee(data.log_id);
+  } catch(err) { alert('できませんでした: ' + (err.message || err)); renderFreee(); }
+}
+async function pollFreee(id){
+  S.polling = true;
+  const t0 = Date.now();
+  try {
+    while (Date.now() - t0 < 360000) {
+      await new Promise(r => setTimeout(r, 3000));
+      const d = await load(getKey());
+      const last = d.freee && d.freee.last;
+      if (last && last.id >= id && last.finished_at) {
+        prepare(d); render();
+        toast(last.ok ? last.message : '失敗しました: ' + last.message, 6000);
+        return;
+      }
+    }
+    toast('時間がかかっています。しばらくしてから「更新」を押してください。', 6000);
+  } catch(err) { toast('状況を確認できませんでした: ' + (err.message || err)); }
+  finally { S.polling = false; }
+}
 function renderHistory(){
   const imps = S.data.imports || [];
   if (!imps.length) { $('hist').innerHTML = '<div class="empty">まだありません。</div>'; return; }
@@ -712,7 +804,7 @@ function renderHistory(){
     h += `<tr><td>${ymLabel(m)}</td>` + by.map(i => i ? `<td class="num" title="${esc(i.file || '')}">${yen(i.debit - i.credit)}<span class="sub">${i.rows}行</span></td>` : '<td class="num"><span class="badge red">未取込</span></td>').join('')
       + `<td>${last ? new Date(last.at).toLocaleString('ja-JP') + '　' + esc(last.by || '') : ''}</td></tr>`;
   }
-  $('hist').innerHTML = h + '</tbody></table><div class="note" style="padding:0 10px 8px">金額は 借方 − 貸方 の合計（現場が空欄の行も含む）。</div>';
+  $('hist').innerHTML = h + '</tbody></table><div class="note" style="padding:0 10px 8px">金額は 借方 − 貸方 の合計（現場が空欄の行も含む）。マウスを乗せると取得元（freee API／CSV のファイル名）が出ます。</div>';
 }
 const drop = $('drop');
 drop.addEventListener('click', () => $('file').click());
@@ -735,7 +827,7 @@ function showView(v){
 function render(){
   if (S.view === 'list') renderList();
   else if (S.view === 'ledger') renderLedger();
-  else renderHistory();
+  else { renderFreee(); renderHistory(); }
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
 $('asof').addEventListener('change', e => { S.asof = e.target.value; render(); });
