@@ -15,6 +15,7 @@
   ・一覧: 全現場の科目別原価・受注額・粗利　台帳: 1現場の明細（これまでの Excel の現場台帳と同じ形）
   ・2026-12-16 「接続し直す」（freee との接続）は「接続可」の認証コードだけに表示（SQL 27 の genka_can_connect / genka_keys.can_connect）
   ・2026-12-16 「分析」タブ: 集計月の科目別の動き・要注意の現場・kintone の出来高との比較・確認事項（SQL 28 の genka_progress）
+  ・2026-12-16 「分析」タブは「分析可」の認証コードだけに表示（SQL 29 の genka_keys.can_analyze。分析可でないと genka_progress も出来高を返さない）
 -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -183,7 +184,7 @@ body.printing-all #print-all{display:block;}
       <div class="tabs" role="tablist">
         <button class="tab on" data-view="list" role="tab">現場一覧</button>
         <button class="tab" data-view="ledger" role="tab">現場台帳</button>
-        <button class="tab" data-view="analysis" role="tab">分析</button>
+        <button class="tab hidden" data-view="analysis" role="tab" id="tab-analysis">分析</button>
         <button class="tab hidden" data-view="import" role="tab" id="tab-import">取込</button>
       </div>
     </div>
@@ -307,6 +308,7 @@ const S = {
   pending: [],          // 取込の確認中ファイル
   progress: new Map(),  // 工事番号 → kintone の出来高・予想粗利（分析で使う）
   progressAt: null,
+  canAnalyze: false,
 };
 
 async function load(key){
@@ -325,6 +327,8 @@ function prepare(d){
   S.data = d; S.label = d.label; S.canImport = !!d.can_import; S.canConnect = !!d.can_connect; S.termStart = d.term_start || null;
   S.progress = new Map(((d.progress && d.progress.items) || []).map(x => [x.code, x]));
   S.progressAt = d.progress ? d.progress.synced_at : null;
+  S.canAnalyze = !!(d.progress && d.progress.can_analyze);   // SQL 29: 分析可のコードだけ
+  $('tab-analysis').classList.toggle('hidden', !S.canAnalyze);
   S.sites = new Map();
   for (const s of d.sites || []) S.sites.set(s.name, s);
   S.rows = (d.rows || []).map(r => ({ site: r[0], kind: r[1], date: r[2], ym: r[2].slice(0, 7), pt: r[3], note: r[4], amt: Number(r[5]), ca: r[6], seq: r[7] }));
@@ -1078,6 +1082,7 @@ drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('
 // =====================================================================
 function showView(v){
   if (v === 'import' && !S.canImport) v = 'list';
+  if (v === 'analysis' && !S.canAnalyze) v = 'list';
   S.view = v;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
   ['list', 'ledger', 'analysis', 'import'].forEach(x => $('v-' + x).classList.toggle('hidden', x !== v));
