@@ -13,6 +13,7 @@
   ・freee の総勘定元帳 CSV（未成工事支出金 材料・外注・経費・労務）を毎月取り込んで貯め、現場ごとの原価台帳を表示する
   ・認証コードを入れた人だけが見られる。取込は「取込可」の認証コードだけ（DB の関数 kensetsu.genka_data / genka_import、SQL 25）
   ・一覧: 全現場の科目別原価・受注額・粗利　台帳: 1現場の明細（これまでの Excel の現場台帳と同じ形）
+  ・2026-12-16 「接続し直す」（freee との接続）は「接続可」の認証コードだけに表示（SQL 27 の genka_can_connect / genka_keys.can_connect）
 -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -280,7 +281,7 @@ function isKeyError(err){ return err && (err.code === '28000' || /認証コー�
 // データ
 // =====================================================================
 const S = {
-  data: null, label: '', canImport: false,
+  data: null, label: '', canImport: false, canConnect: false,
   sites: new Map(),     // 現場名 → 情報（code, short, manager, status, contract…）
   rows: [],             // {site, kind, date, ym, pt, note, amt, ca, seq}
   months: [],           // データのある月（昇順）
@@ -292,13 +293,17 @@ const S = {
 };
 
 async function load(key){
-  const { data, error } = await sb.rpc('genka_data', { p_key: key });
-  if (error) throw error;
-  return data;
+  const [r, c] = await Promise.all([
+    sb.rpc('genka_data', { p_key: key }),
+    sb.rpc('genka_can_connect', { p_key: key }),   // freee との接続（接続し直す）ができるコードか。SQL 27 の前・エラー時は false
+  ]);
+  if (r.error) throw r.error;
+  r.data.can_connect = !c.error && c.data === true;
+  return r.data;
 }
 
 function prepare(d){
-  S.data = d; S.label = d.label; S.canImport = !!d.can_import; S.termStart = d.term_start || null;
+  S.data = d; S.label = d.label; S.canImport = !!d.can_import; S.canConnect = !!d.can_connect; S.termStart = d.term_start || null;
   S.sites = new Map();
   for (const s of d.sites || []) S.sites.set(s.name, s);
   S.rows = (d.rows || []).map(r => ({ site: r[0], kind: r[1], date: r[2], ym: r[2].slice(0, 7), pt: r[3], note: r[4], amt: Number(r[5]), ca: r[6], seq: r[7] }));
@@ -741,16 +746,20 @@ function renderFreee(){
   if (f.connected) {
     h += `<div class="info">接続先: <b>${esc(f.company_name || '')}</b>（${fmt(f.authorized_at)} に接続）。毎朝 6:40 に前月・当月の分を自動で取り直します。月を選んで今すぐ取得することもできます（同じ月は置き換え）。</div>`
       + `<div class="ctl" style="margin:10px 0 0"><select id="fr-from" aria-label="開始月">${ymOptions(S.frFrom || prev)}</select><span>〜</span><select id="fr-to" aria-label="終了月">${ymOptions(S.frTo || cur)}</select>`
-      + `<button class="primary" id="fr-sync">freee から取得</button><button class="mbtn" id="fr-reconnect">接続し直す</button></div>`;
+      + `<button class="primary" id="fr-sync">freee から取得</button>${S.canConnect ? '<button class="mbtn" id="fr-reconnect">接続し直す</button>' : ''}</div>`;
+  } else if (!S.canConnect) {
+    h += '<div class="info">まだ freee と接続していません。接続はシステム担当が行います。</div>';
   } else {
     h += `<div class="info">freee 会計から未成工事支出金（材料・外注・経費・労務）の明細を直接取得します。最初に1回だけ接続してください（freee の管理者アカウントで操作）。<br>
       ① 下のボタンで freee の許可画面を開き、事業所を選んで「許可する」を押す　② 表示された<b>認可コード</b>をコピーして下に貼り付け、「接続する」を押す</div>`;
   }
-  h += `<div id="fr-connect" class="${f.connected ? 'hidden' : ''}"><div class="ctl" style="margin:10px 0 0"><button class="mbtn" id="fr-open">① freee の許可画面を開く</button>`
+  if (S.canConnect) h += `<div id="fr-connect" class="${f.connected ? 'hidden' : ''}"><div class="ctl" style="margin:10px 0 0"><button class="mbtn" id="fr-open">① freee の許可画面を開く</button>`
     + `<input type="search" id="fr-code" placeholder="② 認可コードを貼り付け" autocomplete="off" style="max-width:360px"><button class="primary" id="fr-connect-btn">接続する</button></div></div>`;
   $('fr-card').innerHTML = h + st;
-  $('fr-open').onclick = () => window.open(FREEE_AUTH_URL, '_blank', 'noopener');
-  $('fr-connect-btn').onclick = () => { const c = $('fr-code').value.trim(); if (!c) { toast('認可コードを貼り付けてください'); return; } freeeRequest('connect', { p_code: c }); };
+  if (S.canConnect) {
+    $('fr-open').onclick = () => window.open(FREEE_AUTH_URL, '_blank', 'noopener');
+    $('fr-connect-btn').onclick = () => { const c = $('fr-code').value.trim(); if (!c) { toast('認可コードを貼り付けてください'); return; } freeeRequest('connect', { p_code: c }); };
+  }
   if (f.connected) {
     $('fr-sync').onclick = () => {
       const a = $('fr-from').value, b = $('fr-to').value;
@@ -758,7 +767,7 @@ function renderFreee(){
       S.frFrom = a; S.frTo = b;
       freeeRequest('sync', { p_from: a, p_to: b });
     };
-    $('fr-reconnect').onclick = () => $('fr-connect').classList.toggle('hidden');
+    if (S.canConnect) $('fr-reconnect').onclick = () => $('fr-connect').classList.toggle('hidden');
   }
   const busy = last && !last.finished_at && !stale;
   $('fr-card').querySelectorAll('button.primary').forEach(b => b.disabled = !!busy);
