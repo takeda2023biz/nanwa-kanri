@@ -14,6 +14,7 @@
   ・認証コードを入れた人だけが見られる。取込は「取込可」の認証コードだけ（DB の関数 kensetsu.genka_data / genka_import、SQL 25）
   ・一覧: 全現場の科目別原価・受注額・粗利　台帳: 1現場の明細（これまでの Excel の現場台帳と同じ形）
   ・2026-12-16 「接続し直す」（freee との接続）は「接続可」の認証コードだけに表示（SQL 27 の genka_can_connect / genka_keys.can_connect）
+  ・2026-12-16 「分析」タブ: 集計月の科目別の動き・要注意の現場・kintone の出来高との比較・確認事項（SQL 28 の genka_progress）
 -->
 <style>
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -84,6 +85,13 @@ td.tot,th.tot{background:#fafaf7;font-weight:700;}
 .badge{display:inline-block;font-size:10px;padding:1px 6px;border-radius:9px;background:#eee;color:#555;margin-left:6px;vertical-align:1px;}
 .badge.red{background:#FCEBEB;color:#A32D2D;}
 .badge.green{background:#E1F5EE;color:#0F6E56;}
+.badge.amber{background:#FFF1D6;color:#8a5a00;}
+/* 分析 */
+#v-analysis td.memo{white-space:normal;min-width:260px;font-size:12px;line-height:1.5;}
+#v-analysis .badge{margin:0 4px 2px 0;}
+details.chk{margin:6px 0;font-size:13px;line-height:1.7;}
+details.chk summary{cursor:pointer;}
+details.chk ul{margin:2px 0 6px 22px;font-size:12px;color:#444;}
 .note{font-size:12px;color:#777;line-height:1.7;margin-top:8px;}
 .empty{padding:28px;text-align:center;color:#888;}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#333;color:#fff;padding:10px 16px;border-radius:8px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:99;max-width:90vw;}
@@ -175,6 +183,7 @@ body.printing-all #print-all{display:block;}
       <div class="tabs" role="tablist">
         <button class="tab on" data-view="list" role="tab">現場一覧</button>
         <button class="tab" data-view="ledger" role="tab">現場台帳</button>
+        <button class="tab" data-view="analysis" role="tab">分析</button>
         <button class="tab hidden" data-view="import" role="tab" id="tab-import">取込</button>
       </div>
     </div>
@@ -216,6 +225,12 @@ body.printing-all #print-all{display:block;}
         </select>
       </div>
       <div id="g-body"></div>
+    </section>
+
+    <!-- 分析 -->
+    <section id="v-analysis" class="hidden">
+      <div class="print-only" id="a-phead"></div>
+      <div id="a-body"></div>
     </section>
 
     <!-- 取込 -->
@@ -290,20 +305,26 @@ const S = {
   view: 'list', sortKey: 'code', sortDir: 1,
   site: null,           // 台帳で表示中の現場名
   pending: [],          // 取込の確認中ファイル
+  progress: new Map(),  // 工事番号 → kintone の出来高・予想粗利（分析で使う）
+  progressAt: null,
 };
 
 async function load(key){
-  const [r, c] = await Promise.all([
+  const [r, c, p] = await Promise.all([
     sb.rpc('genka_data', { p_key: key }),
     sb.rpc('genka_can_connect', { p_key: key }),   // freee との接続（接続し直す）ができるコードか。SQL 27 の前・エラー時は false
+    sb.rpc('genka_progress', { p_key: key }),      // kintone の出来高・予想粗利（分析）。SQL 28 の前・エラー時は空
   ]);
   if (r.error) throw r.error;
   r.data.can_connect = !c.error && c.data === true;
+  r.data.progress = p && !p.error ? p.data : null;
   return r.data;
 }
 
 function prepare(d){
   S.data = d; S.label = d.label; S.canImport = !!d.can_import; S.canConnect = !!d.can_connect; S.termStart = d.term_start || null;
+  S.progress = new Map(((d.progress && d.progress.items) || []).map(x => [x.code, x]));
+  S.progressAt = d.progress ? d.progress.synced_at : null;
   S.sites = new Map();
   for (const s of d.sites || []) S.sites.set(s.name, s);
   S.rows = (d.rows || []).map(r => ({ site: r[0], kind: r[1], date: r[2], ym: r[2].slice(0, 7), pt: r[3], note: r[4], amt: Number(r[5]), ca: r[6], seq: r[7] }));
@@ -555,7 +576,10 @@ $('xlsx').addEventListener('click', () => {
   if (!S.asof) return;
   const wb = XLSX.utils.book_new();
   const tag = S.asof.replace('-', '');
-  if (S.view === 'ledger') {
+  if (S.view === 'analysis') {
+    analysisSheets(wb);
+    XLSX.writeFile(wb, `現場台帳_分析_${tag}.xlsx`);
+  } else if (S.view === 'ledger') {
     const s = summarize().find(x => x.name === S.site); if (!s) return;
     XLSX.utils.book_append_sheet(wb, ledgerSheet(s), sheetName(s, new Set()));
     XLSX.writeFile(wb, `現場台帳_${s.code || '現場'}_${tag}.xlsx`);
@@ -567,13 +591,240 @@ $('xlsx').addEventListener('click', () => {
   }
 });
 $('print').addEventListener('click', () => {
-  // 一覧は A4 横、台帳は A4 縦
+  // 一覧・分析は A4 横、台帳は A4 縦
   const st = document.createElement('style');
-  st.textContent = S.view === 'list' ? '@page{size:A4 landscape;margin:8mm;}' : '';
+  st.textContent = S.view === 'list' || S.view === 'analysis' ? '@page{size:A4 landscape;margin:8mm;}' : '';
   document.head.appendChild(st);
   window.print();
   setTimeout(() => st.remove(), 500);
 });
+
+// =====================================================================
+// 分析（集計月の原価の動き・要注意の現場・出来高との比較・確認事項）
+// =====================================================================
+const A_TH = { ahead: 15, behind: 40, behindMin: 50, high: 90, recent: 5 };
+// ahead: 原価消化率が出来高より 15pt 以上多い → 原価先行
+// behind: 出来高が原価消化率より 40pt 以上多い（出来高 50% 以上）→ 原価が少ない（請求の未計上・前期分の未登録の可能性）
+// high: 原価消化率 90% 以上（出来高 100% 未満）→ 予定原価の残りが少ない
+const ACTIVE = ['施工中', '精算中'];
+function ymAdd(ym, n){ const [y, m] = ym.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }
+function signYen(v){ return v == null ? '' : (v > 0 ? '+' : v < 0 ? '−' : '±') + yen(Math.abs(v)); }
+function pt(v){ return v == null || !isFinite(v) ? '' : (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(Math.round(v)) + 'pt'; }
+function pctN(v){ return v == null || !isFinite(v) ? '' : Math.round(v) + '%'; }
+
+function analyze(){
+  const ym = S.asof; if (!ym) return null;
+  const end = monthEnd(ym);
+  const tsYm = S.termStart ? S.termStart.slice(0, 7) : null;
+  // 科目 × 月（集計月を含めて最大6か月、期首より前は含めない）
+  const months = [];
+  for (let i = 5; i >= 0; i--) { const m = ymAdd(ym, -i); if ((!tsYm || m >= tsYm) && m >= (S.months[0] || ym)) months.push(m); }   // データのない月・期首より前は含めない
+  const km = {}; KINDS.forEach(k => { km[k] = {}; months.forEach(m => km[k][m] = 0); });
+  const siteMonth = new Map();   // 現場 → {当月, 前月, 当月の科目別, 当月の取引先別}
+  const prevYm = ymAdd(ym, -1);
+  const partners = new Map();
+  const laborGoods = [];
+  for (const r of S.rows) {
+    if (km[r.kind] && r.ym in km[r.kind]) km[r.kind][r.ym] += r.amt;
+    if (r.ym !== ym && r.ym !== prevYm) continue;
+    if (!siteMonth.has(r.site)) siteMonth.set(r.site, { cur: 0, prev: 0, kinds: {}, pts: new Map() });
+    const sm = siteMonth.get(r.site);
+    if (r.ym === prevYm) { sm.prev += r.amt; continue; }
+    sm.cur += r.amt;
+    sm.kinds[r.kind] = (sm.kinds[r.kind] || 0) + r.amt;
+    const pn = r.pt || (r.kind === '労務' ? '（給与・社会保険）' : '（取引先なし）');
+    sm.pts.set(pn, (sm.pts.get(pn) || 0) + r.amt);
+    const pk = r.kind + '\t' + pn;
+    if (!partners.has(pk)) partners.set(pk, { kind: r.kind, name: pn, amt: 0, n: 0 });
+    const p = partners.get(pk); p.amt += r.amt; p.n++;
+    if (r.kind === '労務' && r.pt && r.site !== BLANK) laborGoods.push(r);
+  }
+  const monthTotal = m => KINDS.reduce((a, k) => a + km[k][m], 0);
+  const prevMs = months.filter(m => m < ym);
+  const avg = f => prevMs.length ? prevMs.reduce((a, m) => a + f(m), 0) / prevMs.length : null;
+
+  // 現場ごとの評価
+  const sites = summarize().filter(s => s.name !== BLANK);
+  const dataStart = S.termStart || (S.months[0] ? S.months[0] + '-01' : null);   // これより前の原価は「前期」（genka_carry）にしかない
+  const dsLabel = dataStart ? ymLabel(dataStart.slice(0, 7)) : '';
+  for (const s of sites) {
+    const sm = siteMonth.get(s.name);
+    s.cur = sm ? sm.cur : 0; s.prevMonth = sm ? sm.prev : 0;
+    s.topKind = sm ? Object.entries(sm.kinds).sort((a, b) => b[1] - a[1])[0] : null;
+    s.topPt = sm ? [...sm.pts.entries()].sort((a, b) => b[1] - a[1])[0] : null;
+    const pg = s.code ? S.progress.get(s.code) : null;
+    s.progress = pg && pg.progress != null ? Number(pg.progress) : null;
+    const c = s.contract;
+    s.planCost = null; s.planBasis = '';
+    if (c) {
+      if (pg && pg.profit != null && Number(pg.profit) !== 0) { s.planCost = c - Number(pg.profit); s.planBasis = '予想粗利'; }
+      else if (pg && pg.profit_rate != null && Number(pg.profit_rate) !== 0) { s.planCost = c * (1 - Number(pg.profit_rate) / 100); s.planBasis = '予想粗利率'; }
+      else { s.planCost = c; s.planBasis = '受注額'; }
+      if (s.planCost <= 0) { s.planCost = c; s.planBasis = '受注額'; }
+    }
+    s.use = s.planCost ? s.grand / s.planCost * 100 : null;        // 原価消化率（予定原価に対して）
+    s.gap = s.use != null && s.progress != null ? s.use - s.progress : null;
+    s.fcRate = null;   // 着地見込みの粗利率（原価 ÷ 出来高 で完成時の原価を見込む）
+    if (c && s.progress != null && s.progress >= 20 && s.grand > 0) { const fc = s.grand / (s.progress / 100); s.fcRate = (c - fc) / c * 100; }
+    s.planRate = c && s.planCost ? (c - s.planCost) / c * 100 : null;
+    const i = s.info;
+    s.noCarry = !!(dataStart && i.start && i.start < dataStart && !Number(i.carry || 0));
+    s.active = ACTIVE.includes(i.status);
+    const f = [];
+    if (c && s.grand > c) f.push({ lv: 3, t: '赤字', d: `原価が受注額を ${yen(s.grand - c)} 円 上回っています` });
+    else if (s.planBasis !== '受注額' && s.planCost && s.grand > s.planCost && (s.active || s.cur)) f.push({ lv: s.use > 105 ? 2 : 1, t: '予定原価超過', d: `予定原価（受注額 − 予想粗利）を ${yen(s.grand - s.planCost)} 円 超えています（粗利 ${pct(s.rate)}、予定 ${pctN(s.planRate)}）` });
+    if (s.gap != null && s.gap >= A_TH.ahead && (s.active || s.cur)) f.push({ lv: 2, t: '原価先行', d: `原価消化率 ${pctN(s.use)} に対して出来高 ${pctN(s.progress)}（${pt(s.gap)}）` });
+    else if (s.use != null && s.use >= A_TH.high && (s.progress == null || s.progress < 100) && s.active && !(c && s.grand > c)) f.push({ lv: 1, t: '残り少', d: `予定原価の ${pctN(s.use)} を使っています（出来高 ${s.progress == null ? '未入力' : pctN(s.progress)}）` });
+    if (s.gap != null && s.progress >= A_TH.behindMin && -s.gap >= A_TH.behind && s.active) f.push({ lv: 1, t: '原価が少ない', d: `出来高 ${pctN(s.progress)} に対して原価消化率 ${pctN(s.use)}。${s.noCarry ? `前期分（${dsLabel}より前）の原価が未登録の可能性` : '請求の未計上・別の現場への計上がないか'}` });
+    if (s.fcRate != null && c && s.fcRate < 0 && !(s.grand > c)) f.push({ lv: 2, t: '赤字見込み', d: `今のペース（原価 ÷ 出来高）だと完成時の粗利率は ${pctN(s.fcRate)}` });
+    s.flags = f; s.level = f.reduce((a, x) => Math.max(a, x.lv), 0);
+  }
+
+  // 確認事項
+  const checks = [];
+  const blankS = siteMonth.get(BLANK);
+  if (blankS && blankS.cur) {
+    const rs = S.rows.filter(r => r.site === BLANK && r.ym === ym);
+    checks.push({ t: '現場が空欄の原価', d: `${yen(blankS.cur)} 円（${rs.length}件）。どの現場の台帳にも入りません。freee で現場を付けてください。`, items: rs.map(r => `${r.kind}　${r.pt || ''}　${r.note || ''}　${yen(r.amt)} 円`) });
+  }
+  if (laborGoods.length) checks.push({ t: '労務に取引先の請求が入っている', d: `${laborGoods.length}件 計 ${yen(laborGoods.reduce((a, r) => a + r.amt, 0))} 円。作業着・安全靴などは経費ではないか確認してください。`,
+    items: laborGoods.map(r => `${(S.sites.get(r.site) || {}).short || r.site}　${r.pt}　${r.note || ''}　${yen(r.amt)} 円`) });
+  const late = sites.filter(s => s.active && s.info.end && s.info.end < end && (s.cur || s.progress == null || s.progress < 100));
+  if (late.length) checks.push({ t: 'kintone の工期末を過ぎて「施工中・精算中」', d: `${late.length}件。工期の変更・状況の更新漏れがないか確認してください。`, items: late.map(s => `${s.code}　${s.display}（${s.info.manager || ''}）工期末 ${dateLabel(s.info.end)}　出来高 ${s.progress == null ? '未入力' : pctN(s.progress)}${s.cur ? '　当月原価 ' + yen(s.cur) + ' 円' : ''}`) });
+  const odd = sites.filter(s => s.cur && !s.active && s.info.status !== '完了');
+  if (odd.length) checks.push({ t: '施工中でない（見積中・状況空欄など）のに原価が出ている', d: `${odd.length}件。`, items: odd.map(s => `${s.code || 'コードなし'}　${s.display}　状況 ${s.info.status || '空欄'}　当月原価 ${yen(s.cur)} 円`) });
+  const done = sites.filter(s => s.cur && s.info.status === '完了');
+  if (done.length) checks.push({ t: '完了の現場に原価が出ている', d: `${done.length}件。`, items: done.map(s => `${s.code}　${s.display}　当月原価 ${yen(s.cur)} 円`) });
+  const noPg = sites.filter(s => s.active && s.cur && s.code && s.progress == null);
+  if (noPg.length) checks.push({ t: 'kintone の出来高が未入力', d: `${noPg.length}件（施工中・精算中で当月原価あり）。出来高との比較ができません。`, items: noPg.map(s => `${s.code}　${s.display}（${s.info.manager || ''}）`) });
+  const noC = sites.filter(s => s.cur && !s.contract);
+  if (noC.length) checks.push({ t: '受注額が分からない', d: `${noC.length}件。粗利・原価消化率が出ません。`, items: noC.map(s => `${s.code || 'コードなし'}　${s.display}　当月原価 ${yen(s.cur)} 円`) });
+  const nc = sites.filter(s => s.noCarry && (s.active || s.cur));
+  if (nc.length) checks.push({ t: '前期分の原価がない', d: `${nc.length}件（工期の開始が ${dsLabel}より前で、前期繰越が未登録）。原価・原価消化率が実際より少なく出ている可能性があります。`, items: nc.map(s => `${s.code}　${s.display}　工期 ${dateLabel(s.info.start)}〜`) });
+
+  return {
+    ym, prevYm, months, km, monthTotal, avg, prevMs,
+    cur: monthTotal(ym), prev: months.includes(prevYm) ? monthTotal(prevYm) : null, average: avg(monthTotal),
+    sites, flagged: sites.filter(s => s.level > 0).sort((a, b) => b.level - a.level || (b.gap ?? -999) - (a.gap ?? -999) || b.grand - a.grand),
+    big: sites.filter(s => s.cur).sort((a, b) => b.cur - a.cur).slice(0, 10),
+    partners: [...partners.values()].filter(p => p.amt).sort((a, b) => b.amt - a.amt).slice(0, 10),
+    compare: sites.filter(s => (s.active || s.cur) && s.contract).sort((a, b) => (b.gap ?? -999) - (a.gap ?? -999)),
+    checks,
+  };
+}
+
+function flagBadges(s){
+  const cls = { 3: 'red', 2: 'red', 1: 'amber' };
+  return s.flags.map(f => `<span class="badge ${cls[f.lv]}" title="${esc(f.d)}">${esc(f.t)}</span>`).join('');
+}
+function renderAnalysis(){
+  const A = analyze();
+  if (!A) { $('a-body').innerHTML = '<div class="empty">まだデータがありません。</div>'; return; }
+  const pgAt = S.progressAt ? new Date(S.progressAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : null;
+  const latest = S.months[S.months.length - 1];
+  $('a-phead').innerHTML = `<b>現場台帳（原価）分析</b>　${ymLabel(A.ym)}　印刷 ${new Date().toLocaleString('ja-JP')}`;
+  let h = '';
+  // 概要
+  const red = A.flagged.filter(s => s.level >= 2).length;
+  h += `<div class="card"><h2>${ymLabel(A.ym)} の概要</h2><div class="kpis">`
+    + `<div>当月の原価<b>${yen(A.cur)}</b></div>`
+    + (A.prev != null ? `<div>前月との差<b>${signYen(A.cur - A.prev)}</b></div>` : '')
+    + (A.average != null ? `<div>直近${A.prevMs.length}か月平均との差<b>${signYen(A.cur - A.average)}</b></div>` : '')
+    + `<div>原価が出た現場<b>${A.sites.filter(s => s.cur).length}</b></div>`
+    + `<div>要注意の現場（赤）<b class="${red ? 'neg' : ''}">${red}</b></div><div>確認が必要な現場（黄）<b>${A.flagged.length - red}</b></div><div>確認事項<b>${A.checks.length}</b></div></div>`;
+  const notes = [];
+  if (!S.progress.size) notes.push('kintone の出来高を読み込めませんでした（出来高との比較は出ません）。');
+  else {
+    notes.push(`出来高・予想粗利は kintone（アプリ19）の今の値です${pgAt ? `（kintone 同期 ${pgAt}）` : ''}。月末時点の値ではありません。`);
+    if (A.ym !== latest) notes.push(`<b>${ymLabel(A.ym)}は最新の月ではありません。</b>出来高は今の値なので、原価消化率との比較は参考程度にしてください。`);
+  }
+  h += `<div class="note">${notes.join('<br>')}</div></div>`;
+
+  // 科目別
+  h += `<div class="card"><h2>科目別の原価（月別）</h2><div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>科目</th>`
+    + A.months.map(m => `<th class="num ${m === A.ym ? 'tot' : ''}">${ymLabel(m).replace(/^\d+年/, '')}</th>`).join('')
+    + `<th class="num">前月との差</th><th class="num">平均との差</th></tr></thead><tbody>`;
+  for (const k of [...KINDS, '合計']) {
+    const v = m => k === '合計' ? A.monthTotal(m) : A.km[k][m];
+    const cur = v(A.ym), prev = A.months.includes(A.prevYm) ? v(A.prevYm) : null, av = A.avg(v);
+    h += `<tr class="${k === '合計' ? 'grand' : ''}"><td>${k}</td>` + A.months.map(m => numTd(v(m), m === A.ym ? 'tot' : '')).join('')
+      + `<td class="num">${prev != null ? signYen(cur - prev) : ''}</td><td class="num">${av != null ? signYen(cur - av) : ''}</td></tr>`;
+  }
+  h += '</tbody></table></div><div class="note">平均は集計月より前の月（期首以降、最大5か月）の平均です。</div></div>';
+
+  // 要注意
+  h += `<div class="card"><h2>要注意の現場（${A.flagged.length}件）</h2>`;
+  if (!A.flagged.length) h += '<div class="empty">該当する現場はありません。</div>';
+  else {
+    h += '<div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>指摘</th><th>現場コード</th><th class="sticky">現場名</th><th>代理人</th><th>状況</th><th>工期末</th>'
+      + '<th class="num">受注額</th><th class="num">予定原価</th><th class="num">原価総計</th><th class="num">原価消化率</th><th class="num">出来高</th><th class="num">差</th><th class="num">着地見込み粗利率</th><th class="num">当月の原価</th><th>内容</th></tr></thead><tbody>';
+    for (const s of A.flagged) {
+      h += `<tr class="click" data-site="${esc(s.name)}"><td>${flagBadges(s)}</td><td class="code">${esc(s.code)}</td><td class="sticky" title="${esc(s.name)}">${esc(s.display)}</td>`
+        + `<td>${esc(s.info.manager || '')}</td><td>${esc(s.info.status || '')}</td><td>${s.info.end ? dateLabel(s.info.end) : ''}</td>`
+        + numTd(s.contract) + `<td class="num" title="${esc(s.planBasis)}から">${yen(s.planCost)}</td>` + numTd(s.grand, 'tot')
+        + `<td class="num ${s.use > 100 ? 'neg' : ''}">${pctN(s.use)}</td><td class="num">${pctN(s.progress)}</td><td class="num ${s.gap >= A_TH.ahead ? 'neg' : ''}">${pt(s.gap)}</td>`
+        + `<td class="num ${s.fcRate < 0 ? 'neg' : ''}">${pctN(s.fcRate)}</td>` + numTd(s.cur || null)
+        + `<td class="memo">${s.flags.map(f => esc(f.d)).join('<br>')}</td></tr>`;
+    }
+    h += '</tbody></table></div>';
+  }
+  h += `<div class="note">予定原価 ＝ 受注額 − kintone の予想粗利（なければ予想粗利率、どちらもなければ受注額）。原価消化率 ＝ 原価総計（前期を含む）÷ 予定原価。差 ＝ 原価消化率 − 出来高。<br>`
+    + `原価先行: 差が +${A_TH.ahead}pt 以上　残り少: 原価消化率 ${A_TH.high}% 以上（出来高 100% 未満）　原価が少ない: 出来高 ${A_TH.behindMin}% 以上で差が −${A_TH.behind}pt 以下　着地見込み: 原価 ÷ 出来高 を完成時の原価とみた粗利率（出来高 20% 以上）。行を押すと台帳を開きます。</div></div>`;
+
+  // 当月原価の大きい現場
+  h += `<div class="card"><h2>${ymLabel(A.ym)} の原価が大きい現場</h2><div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>現場コード</th><th class="sticky">現場名</th><th>代理人</th><th class="num">当月の原価</th><th class="num">前月</th><th>主な科目</th><th>主な取引先</th><th class="num">原価消化率</th><th class="num">出来高</th></tr></thead><tbody>`;
+  for (const s of A.big) {
+    h += `<tr class="click" data-site="${esc(s.name)}"><td class="code">${esc(s.code)}</td><td class="sticky">${esc(s.display)}</td><td>${esc(s.info.manager || '')}</td>`
+      + numTd(s.cur, 'tot') + numTd(s.prevMonth || null)
+      + `<td>${s.topKind ? `${s.topKind[0]} ${yen(s.topKind[1])}` : ''}</td><td>${s.topPt ? `${esc(s.topPt[0])} ${yen(s.topPt[1])}` : ''}</td>`
+      + `<td class="num">${pctN(s.use)}</td><td class="num">${pctN(s.progress)}</td></tr>`;
+  }
+  h += '</tbody></table></div></div>';
+
+  // 主な取引先
+  h += `<div class="card"><h2>${ymLabel(A.ym)} の主な取引先</h2><div class="tbl-wrap" style="max-height:none"><table><thead><tr><th>科目</th><th>取引先</th><th class="num">件数</th><th class="num">金額</th></tr></thead><tbody>`
+    + A.partners.map(p => `<tr><td>${p.kind}</td><td>${esc(p.name)}</td><td class="num">${p.n}</td>${numTd(p.amt)}</tr>`).join('') + '</tbody></table></div></div>';
+
+  // 確認事項
+  h += `<div class="card"><h2>データの確認事項（${A.checks.length}件）</h2>`;
+  h += A.checks.length ? A.checks.map(c => `<details class="chk" open><summary><b>${esc(c.t)}</b>　${esc(c.d)}</summary><ul>${c.items.slice(0, 40).map(x => `<li>${esc(x)}</li>`).join('')}${c.items.length > 40 ? `<li>ほか ${c.items.length - 40} 件</li>` : ''}</ul></details>`).join('')
+    : '<div class="empty">ありません。</div>';
+  h += '</div>';
+
+  // 全現場の比較
+  h += `<div class="card"><details class="chk"><summary><b>施工中・当月原価ありの全現場 — 原価消化率と出来高（${A.compare.length}件）</b></summary>`
+    + '<div class="tbl-wrap" style="max-height:none;margin-top:8px"><table><thead><tr><th>現場コード</th><th class="sticky">現場名</th><th>代理人</th><th>状況</th><th class="num">受注額</th><th class="num">予定原価</th><th class="num">原価総計</th><th class="num">原価消化率</th><th class="num">出来高</th><th class="num">差</th><th class="num">着地見込み粗利率</th><th>指摘</th></tr></thead><tbody>'
+    + A.compare.map(s => `<tr class="click" data-site="${esc(s.name)}"><td class="code">${esc(s.code)}</td><td class="sticky">${esc(s.display)}</td><td>${esc(s.info.manager || '')}</td><td>${esc(s.info.status || '')}</td>`
+      + numTd(s.contract) + `<td class="num">${yen(s.planCost)}</td>` + numTd(s.grand, 'tot') + `<td class="num">${pctN(s.use)}</td><td class="num">${pctN(s.progress)}</td><td class="num ${s.gap >= A_TH.ahead ? 'neg' : ''}">${pt(s.gap)}</td><td class="num ${s.fcRate < 0 ? 'neg' : ''}">${pctN(s.fcRate)}</td><td>${flagBadges(s)}</td></tr>`).join('')
+    + '</tbody></table></div></details></div>';
+  $('a-body').innerHTML = h;
+}
+$('a-body').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-site]');
+  if (tr) { S.site = tr.dataset.site; showView('ledger'); }
+});
+
+function analysisSheets(wb){
+  const A = analyze(); if (!A) return;
+  const r0 = v => v == null || !isFinite(v) ? '' : Math.round(v);
+  const aoa1 = [[`${ymLabel(A.ym)} 科目別の原価`], ['科目', ...A.months.map(ymLabel), '前月との差', '平均との差']];
+  for (const k of [...KINDS, '合計']) {
+    const v = m => k === '合計' ? A.monthTotal(m) : A.km[k][m];
+    const cur = v(A.ym), prev = A.months.includes(A.prevYm) ? v(A.prevYm) : null, av = A.avg(v);
+    aoa1.push([k, ...A.months.map(m => r0(v(m))), prev != null ? r0(cur - prev) : '', av != null ? r0(cur - av) : '']);
+  }
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa1), '科目別');
+  const head = ['指摘', '現場コード', '現場名', '代理人', '状況', '工期末', '受注額', '予定原価', '予定原価の根拠', '原価総計', '原価消化率%', '出来高%', '差pt', '着地見込み粗利率%', '当月の原価', '内容'];
+  const row = s => [s.flags.map(f => f.t).join('・'), s.code, s.display, s.info.manager || '', s.info.status || '', s.info.end || '', r0(s.contract), r0(s.planCost), s.planBasis, r0(s.grand), r0(s.use), r0(s.progress), r0(s.gap), r0(s.fcRate), r0(s.cur), s.flags.map(f => f.d).join(' / ')];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...A.flagged.map(row)]), '要注意の現場');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, ...A.compare.map(row)]), '出来高との比較');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['現場コード', '現場名', '代理人', '当月の原価', '前月', '主な科目', '主な取引先'],
+    ...A.big.map(s => [s.code, s.display, s.info.manager || '', r0(s.cur), r0(s.prevMonth), s.topKind ? s.topKind[0] : '', s.topPt ? s.topPt[0] : ''])]), '原価の大きい現場');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['科目', '取引先', '件数', '金額'], ...A.partners.map(p => [p.kind, p.name, p.n, r0(p.amt)])]), '主な取引先');
+  const ck = [['確認事項', '内容', '明細']];
+  for (const c of A.checks) for (const it of c.items) ck.push([c.t, c.d, it]);
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(ck), '確認事項');
+}
 
 // =====================================================================
 // CSV 取込
@@ -829,13 +1080,14 @@ function showView(v){
   if (v === 'import' && !S.canImport) v = 'list';
   S.view = v;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.view === v));
-  ['list', 'ledger', 'import'].forEach(x => $('v-' + x).classList.toggle('hidden', x !== v));
+  ['list', 'ledger', 'analysis', 'import'].forEach(x => $('v-' + x).classList.toggle('hidden', x !== v));
   $('xlsx').classList.toggle('hidden', v === 'import'); $('print').classList.toggle('hidden', v === 'import');
   render(); window.scrollTo(0, 0);
 }
 function render(){
   if (S.view === 'list') renderList();
   else if (S.view === 'ledger') renderLedger();
+  else if (S.view === 'analysis') renderAnalysis();
   else { renderFreee(); renderHistory(); }
 }
 document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => showView(t.dataset.view)));
