@@ -163,6 +163,22 @@ body.printing-all #print-all{display:block;}
   .lg-sum td{padding:2px 8px;}
   .lg-month td.ct,.lg-detail td.ctot{color:#000;}
   .lg-month{break-inside:avoid;}
+  /* 台帳を A4 縦の幅に収める（列幅を固定し、取引先・摘要は折り返す） */
+  .lg-month .tbl-wrap{display:block;}
+  .lg-month table{width:100%;table-layout:fixed;}
+  .lg-month td.num,.lg-month th.num{min-width:0;}
+  .lg-month th:first-child{width:13%;}
+  .lg-detail{width:100%;min-width:0;table-layout:fixed;}
+  .lg-detail th,.lg-detail td{white-space:normal;overflow-wrap:anywhere;}
+  .lg-detail td.num,.lg-detail th.num{white-space:nowrap;}
+  .lg-detail td.memo,.lg-detail td.pt{min-width:0;max-width:none;}
+  .lg-detail th:nth-child(1){width:10%;}
+  .lg-detail th:nth-child(2){width:10.5%;}
+  .lg-detail th:nth-child(3){width:11%;}
+  .lg-detail th:nth-child(4){width:23%;}
+  .lg-detail th:nth-child(5){width:23.5%;}
+  .lg-detail th:nth-child(6){width:11%;}
+  .lg-detail th:nth-child(7){width:11%;}
 }
 </style>
 </head>
