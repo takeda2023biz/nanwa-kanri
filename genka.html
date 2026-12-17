@@ -766,7 +766,10 @@ function analyze(){
   }
   if (laborGoods.length) checks.push({ t: '労務に取引先の請求が入っている', d: `${laborGoods.length}件 計 ${yen(laborGoods.reduce((a, r) => a + r.amt, 0))} 円。作業着・安全靴などは経費ではないか確認してください。`,
     items: laborGoods.map(r => `${(S.sites.get(r.site) || {}).short || r.site}　${r.pt}　${r.note || ''}　${yen(r.amt)} 円`) });
-  const late = sites.filter(s => s.active && s.info.end && s.info.end < end && (s.cur || s.progress == null || s.progress < 100));
+  // 工期末の判定は「集計月の末日」と「今日」の早い方で比べる（当月の途中で、まだ工期内の現場を出さない）
+  const _t = new Date(), today = `${_t.getFullYear()}-${String(_t.getMonth() + 1).padStart(2, '0')}-${String(_t.getDate()).padStart(2, '0')}`;
+  const lateRef = today < end ? today : end;
+  const late = sites.filter(s => s.active && s.info.end && s.info.end < lateRef && (s.cur || s.progress == null || s.progress < 100));
   if (late.length) checks.push({ t: 'kintone の工期末を過ぎて「施工中・精算中」', d: `${late.length}件。工期の変更・状況の更新漏れがないか確認してください。`, items: late.map(s => `${s.code}　${s.display}（${s.info.manager || ''}）工期末 ${dateLabel(s.info.end)}　出来高 ${s.progress == null ? '未入力' : pctN(s.progress)}${s.cur ? '　当月原価 ' + yen(s.cur) + ' 円' : ''}`) });
   const odd = sites.filter(s => s.cur && !s.active && s.info.status !== '完了');
   if (odd.length) checks.push({ t: '施工中でない（見積中・状況空欄など）のに原価が出ている', d: `${odd.length}件。`, items: odd.map(s => `${s.code || 'コードなし'}　${s.display}　状況 ${s.info.status || '空欄'}　当月原価 ${yen(s.cur)} 円`) });
